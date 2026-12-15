@@ -115,6 +115,13 @@ Packages come without anything they only recommend:
 (`systemd.show_status=no`), and no TPM services, which fail on a PC with no
 TPM. `systemctl --failed` and `journalctl -b` still have it all.
 
+**It boots to vukery's loading screen:** `vuk`, the blinking cursor and
+"brace for vukery…", from early in the boot until the game draws the same
+screen, turned the way the screen is mounted. It's a Plymouth theme
+(`/usr/share/plymouth/themes/vukery`); `tools/splash.py` draws its pictures.
+
+![The boot splash](assets/splash.png)
+
 The game runs as the `vukery` user, the same one you log in as:
 
 - **Starting:** `vukery.service` logs it in on the first console and starts
