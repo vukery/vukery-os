@@ -8,6 +8,7 @@ CONF=/etc/vukery-os/firstboot.conf
 GAME_DIR=/home/vukery/game
 
 SSH_KEYS="" GAME="" BRANCH="" REPLACE_GAME="" SOUND=""
+# GAME_PACKAGES=yes: the installer copied the game in; its packages are set up below
 # shellcheck source=/dev/null
 . "$CONF"
 ADMIN="$(cat /etc/vukery-os/admin 2>/dev/null || true)"

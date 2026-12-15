@@ -13,6 +13,8 @@ IMAGE=/usr/share/vukery-os/vukery-os.raw.zst
 ROOT_TYPE=4f68bce3-e8cd-4db1-96e7-fbcaf984b709        # GPT: Linux root (x86-64)
 SMALLEST=$((8 * 1024 * 1024 * 1024))                   # 8 GiB
 MOUNT=/mnt/vukery-os
+LOOK=/mnt/vukery-os-look                               # other drives, looked through for a game
+GAME_DIR=/home/vukery/game
 
 disk="" root=""
 
@@ -242,13 +244,89 @@ ask_ssh_keys() {
     [ -z "$keys" ] || firstboot_set SSH_KEYS "$keys"
 }
 
+# a game's folder: its config/ and pyproject.toml
+is_game() {
+    [ -d "$1/config" ] && [ -f "$1/pyproject.toml" ]
+}
+
+# games on this stick's VUKERY drive and any other drive but $1 (the machine's), one a line:
+# PARTITION<TAB>PATH INSIDE IT (each partition is mounted at $LOOK/N only while looking)
+games() {
+    local skip="$1" n=0 part fstype dir
+    while read -r part fstype; do
+        case "$fstype" in vfat | exfat | ntfs | ext4) ;; *) continue ;; esac
+        [ -z "$skip" ] || [ "$(lsblk -no PKNAME "$part")" != "$(basename "$skip")" ] || continue
+        findmnt -rn -S "$part" >/dev/null && continue        # in use: the stick's own system
+        n=$((n + 1))
+        mkdir -p "$LOOK/$n"
+        mount -o ro "$part" "$LOOK/$n" 2>/dev/null || continue
+        for dir in "$LOOK/$n/game" "$LOOK/$n"/game/* "$LOOK/$n"/*; do
+            if [ -d "$dir" ] && is_game "$dir"; then
+                printf '%s\t%s\n' "$part" "${dir#"$LOOK/$n"}"
+                break
+            fi
+        done
+        umount "$LOOK/$n"
+    done < <(lsblk -lnpo NAME,FSTYPE)
+}
+
+# copy a game from a drive into the machine (its old one kept as game.previous)
+copy_game() {
+    local part="$1" path="$2" uid gid options=ro git_config
+    mkdir -p "$LOOK/copy"
+    # FAT and exFAT keep no modes: files as 644, not all executable
+    case "$(lsblk -no FSTYPE "$part")" in
+        vfat | exfat) options=ro,fmask=0133,dmask=0022 ;;
+    esac
+    mount -o "$options" "$part" "$LOOK/copy"
+    if [ -d "$MOUNT$GAME_DIR" ]; then
+        rm -rf "$MOUNT$GAME_DIR.previous"
+        mv "$MOUNT$GAME_DIR" "$MOUNT$GAME_DIR.previous"
+        echo "  The game there before is kept as $GAME_DIR.previous."
+    fi
+    printf '  Copying the game from %s…\n' "$path"
+    cp -r "$LOOK/copy$path" "$MOUNT$GAME_DIR"
+    umount "$LOOK/copy"
+    # FAT keeps no owners or modes: the game's user owns it, files read and written as usual
+    uid="$(awk -F: '$1 == "vukery" { print $3 }' "$MOUNT/etc/passwd")"
+    gid="$(awk -F: '$1 == "vukery" { print $4 }' "$MOUNT/etc/passwd")"
+    chown -R "$uid:$gid" "$MOUNT$GAME_DIR"
+    chmod -R u+rwX,go+rX,go-w "$MOUNT$GAME_DIR"
+    # a git repo copied through FAT lost its modes: git doesn't count that as a change
+    if [ -d "$MOUNT$GAME_DIR/.git" ]; then
+        git_config="$MOUNT$GAME_DIR/.git/config"
+        grep -q 'filemode = false' "$git_config" ||
+            sed -i 's/^\(\s*filemode\s*=\s*\)true/\1false/' "$git_config"
+    fi
+    # its packages, at the next boot
+    firstboot_set GAME_PACKAGES yes
+}
+
+# the game: from a drive (this stick's VUKERY, or another), or by git at the next boot
 ask_game() {
-    local game branch
+    local found choice game branch
+    mapfile -t found < <(games "${1:-}")
+    if [ "${#found[@]}" -gt 0 ]; then
+        echo "  Found a game:"
+        choice="$(choose "  Install" "${found[@]/$'\t'/ }" "No: download one with git instead" \
+            "No game")"
+        case "$choice" in
+            "No game") return 0 ;;
+            "No:"*) ;;
+            *)
+                copy_game "${choice%% *}" "${choice#* }"
+                return 0
+                ;;
+        esac
+    fi
+
     game="$(ask "  The game's git URL (Enter: none)")"
     [ -n "$game" ] || return 0
     branch="$(ask "  Its branch (Enter: the default)")"
     firstboot_set GAME "$game"
     firstboot_set BRANCH "$branch"
+    firstboot_set REPLACE_GAME yes
+    echo "  It's downloaded at the next boot."
 }
 
 # ---- install
@@ -284,9 +362,11 @@ install_disk() {
     echo
     ask_sound
     echo
-    echo "Optional. The machine downloads these at its first boot:"
+    echo "Optional. The machine downloads SSH keys at its first boot:"
     ask_ssh_keys
-    ask_game
+    echo
+    echo "The game:"
+    ask_game "$disk"
     unmount_root
 
     printf '\n\e[1mvukery-os is installed.\e[0m Take the stick out, then press Enter to restart.\n'
@@ -317,7 +397,7 @@ repair() {
         printf 'Machine: %s on %s\n\n' "$(cat "$MOUNT/etc/hostname")" "$disk"
         item="$(choose "Change" \
             "Network" "Sound" "Machine name" "Password (${admin:-?})" \
-            "SSH keys (at the next boot)" "Game (downloaded again at the next boot)" \
+            "SSH keys (at the next boot)" "Game (from a drive, or git)" \
             "Done: restart")"
         echo
         case "$item" in
@@ -329,9 +409,7 @@ repair() {
                 ;;
             "SSH keys"*) ask_ssh_keys ;;
             Game*)
-                ask_game
-                firstboot_set REPLACE_GAME yes
-                echo "  The game there now is kept as /home/vukery/game.previous."
+                ask_game "$disk"
                 pause
                 ;;
             Done*) break ;;

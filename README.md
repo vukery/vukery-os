@@ -15,10 +15,14 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
 
 1. Download `vukery-os-<version>.img.xz` from the
    [releases](https://github.com/vukery/vukery-os/releases).
-2. Flash it to a USB stick (2 GB or more) with balenaEtcher, Raspberry Pi
+2. Flash it to a USB stick (4 GB or more) with balenaEtcher, Raspberry Pi
    Imager, or `xz -dc vukery-os-*.img.xz | sudo dd of=/dev/sdX bs=4M`.
-3. In the PC's firmware settings: boot in UEFI mode, with Secure Boot off.
-4. Boot from the stick. It asks for:
+3. **Optional: put your game on the stick.** Unplug and replug it: it shows
+   up as a drive named `VUKERY`. Copy your game's files into its `game`
+   folder (`config/`, `modes/`, `pyproject.toml`, and `.git` to update it
+   with git later), then eject it. A game on another USB drive works too.
+4. In the PC's firmware settings: boot in UEFI mode, with Secure Boot off.
+5. Boot from the stick. It asks for:
    - Install or Repair (below);
    - the disk to install to (8 GB or more), and asks you to confirm before
      wiping it;
@@ -26,8 +30,9 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
    - your user name and password;
    - the network: wired or Wi-Fi, automatic or a fixed address;
    - the sound card the game plays on;
-   - optionally, where your SSH keys are, and the game's git URL.
-5. Take the stick out and restart. The first boot, with the network plugged
+   - optionally, where your SSH keys are;
+   - the game: the one it found on a drive, or its git URL.
+6. Take the stick out and restart. The first boot, with the network plugged
    in, downloads your keys and the game. From then on, the game starts at
    every boot.
 
@@ -41,7 +46,8 @@ the machine's:
 - name;
 - your password;
 - SSH keys;
-- game: the one there now is kept as `game.previous`.
+- game, from a drive (put it in the stick's `game` folder) or by git: the
+  one there now is kept as `game.previous`.
 
 Changes that need the network happen at the next boot. Over SSH, `iwctl`
 (Wi-Fi) and `networkctl` work as on any Debian.
