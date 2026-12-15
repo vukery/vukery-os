@@ -19,7 +19,10 @@ GAME_DIR=/home/vukery/game
 COPY_HOME=/run/vukery-os/copy          # the copy login's home: what's copied over SSH lands here
 COPY_HOST=vukery-installer.local       # this stick, on the network (resolved's mDNS)
 
+IWD=net.connman.iwd                    # iwd, on D-Bus: the stick's own Wi-Fi
+
 disk="" root=""
+wifi_file=""                           # the Wi-Fi network this stick joined: its iwd file
 # what the copy screen asks for: the game, SSH keys, the machine's deploy key (for that git URL)
 want_game_copy="" want_keys_copy="" want_deploy_key=""
 
@@ -117,6 +120,13 @@ mount_root() {
     mount "$root" "$MOUNT"
 }
 
+# vukery's home is its own: the image can come with it owned by root (as it was built)
+own_home() {
+    local owner
+    owner="$(awk -F: '$1 == "vukery" { print $3 ":" $4 }' "$MOUNT/etc/passwd")"
+    [ -z "$owner" ] || chown -R "$owner" "$MOUNT/home/vukery"
+}
+
 unmount_root() {
     sync
     umount "$MOUNT"
@@ -209,6 +219,184 @@ iwd_name() {
     fi
 }
 
+# the stick's own Wi-Fi: iwd, its passwords kept in memory (never written to the stick)
+wifi_start() {
+    install -d /var/lib/iwd
+    mountpoint -q /var/lib/iwd || mount -t tmpfs -o mode=0700 tmpfs /var/lib/iwd
+    systemctl start iwd.service
+}
+
+# this computer's Wi-Fi card as iwd's station (its D-Bus path); iwd takes a moment to find it
+wifi_station() {
+    local path
+    for _ in $(seq 1 20); do
+        for path in $(busctl --list tree "$IWD" 2>/dev/null |
+            grep -E '^/net/connman/iwd/[0-9]+/[0-9]+$'); do
+            if busctl get-property "$IWD" "$path" "$IWD.Station" State >/dev/null 2>&1; then
+                printf '%s' "$path"
+                return 0
+            fi
+        done
+        sleep 0.5
+    done
+    return 1
+}
+
+# a signal strength (iwd's: dBm × 100) as bars
+bars() {
+    if [ "$1" -ge -6000 ]; then
+        printf '▂▄▆█'
+    elif [ "$1" -ge -6700 ]; then
+        printf '▂▄▆ '
+    elif [ "$1" -ge -7500 ]; then
+        printf '▂▄  '
+    else
+        printf '▂   '
+    fi
+}
+
+# hex to its text: an SSID from iwd's path for it
+unhex() {
+    printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')"
+}
+
+# the networks in reach, strongest first, one a line: PATH<TAB>BARS. iwd's path for a network
+# ends in its SSID, in hex, and its security: .../4d794e6574_psk
+wifi_networks() {
+    local station="$1" reply=() i
+    # already scanning: Busy, which is fine
+    busctl call "$IWD" "$station" "$IWD.Station" Scan >/dev/null 2>&1 || true
+    for _ in $(seq 1 30); do
+        sleep 0.5
+        [ "$(busctl get-property "$IWD" "$station" "$IWD.Station" Scanning 2>/dev/null)" \
+            = "b true" ] || break
+    done
+    # a(on) COUNT "PATH" STRENGTH "PATH" STRENGTH…
+    read -ra reply < <(busctl call "$IWD" "$station" "$IWD.Station" GetOrderedNetworks) || true
+    for ((i = 2; i + 1 < ${#reply[@]}; i += 2)); do
+        printf '%s\t%s\n' "${reply[i]//\"/}" "$(bars "${reply[i + 1]}")"
+    done
+}
+
+# the stick joins the network: a hidden one (no path) by its name. Prints why not, if it can't.
+wifi_connect() {
+    local station="$1" path="$2" ssid="$3" error
+    # iwd picks up the network's new file
+    sleep 1
+    busctl call "$IWD" "$station" "$IWD.Station" Disconnect >/dev/null 2>&1 || true
+    if [ -n "$path" ]; then
+        error="$(busctl --timeout=45 call "$IWD" "$path" "$IWD.Network" Connect 2>&1)" &&
+            return 0
+    else
+        error="$(busctl --timeout=45 call "$IWD" "$station" "$IWD.Station" \
+            ConnectHiddenNetwork s "$ssid" 2>&1)" && return 0
+    fi
+    printf '%s' "${error#Call failed: }"
+    return 1
+}
+
+# the password, as an iwd file keeps it (a backslash doubled, a leading space as \s)
+iwd_passphrase() {
+    local passphrase="${1//\\/\\\\}"
+    [[ "$passphrase" != " "* ]] || passphrase="\\s${passphrase:1}"
+    printf '%s' "$passphrase"
+}
+
+# pick a Wi-Fi network from those in reach, and join it here, until it works or you go back:
+# wifi_file is then the network's iwd file (with its password), for the machine to keep
+wifi_join() {
+    local station networks=() labels=() line path bars name security choice i ssid passphrase
+    local error tmp
+    wifi_start
+    if ! station="$(wifi_station)"; then
+        echo "  No Wi-Fi on this computer (or its card needs firmware vukery-os doesn't have)."
+        pause
+        return 1
+    fi
+
+    while true; do
+        echo "  Looking for networks…"
+        mapfile -t networks < <(wifi_networks "$station")
+        labels=()
+        for line in "${networks[@]}"; do
+            IFS=$'\t' read -r path bars <<<"$line"
+            name="${path##*/}"
+            security="${name##*_}"
+            labels+=("$bars  $(unhex "${name%_*}")$([ "$security" != open ] || echo '  (open)')")
+        done
+        [ "${#networks[@]}" -gt 0 ] || echo "  None found."
+        choice="$(choose "  Network" "${labels[@]}" "Look again" \
+            "A hidden network (type its name)" "Back")"
+        case "$choice" in
+            "Look again") continue ;;
+            Back) return 1 ;;
+            "A hidden network"*)
+                ssid="$(ask "  Its name (SSID)")"
+                [ -n "$ssid" ] || continue
+                path="" security=hidden
+                ;;
+            *)
+                for i in "${!labels[@]}"; do
+                    [ "${labels[i]}" != "$choice" ] || break
+                done
+                path="${networks[i]%%$'\t'*}"
+                name="${path##*/}"
+                security="${name##*_}"
+                ssid="$(unhex "${name%_*}")"
+                ;;
+        esac
+        case "$security" in
+            psk | open | hidden) ;;
+            *)
+                echo "  That network signs in with $security, which the installer can't do."
+                continue
+                ;;
+        esac
+
+        # its password, until it joins, or you pick another network or go back
+        while true; do
+            passphrase=""
+            case "$security" in
+                psk) read -r -s -p "  Password: " passphrase; echo ;;
+                hidden) read -r -s -p "  Password (Enter: none): " passphrase; echo ;;
+            esac
+            if [ -n "$passphrase" ] &&
+                { [ "${#passphrase}" -lt 8 ] || [ "${#passphrase}" -gt 63 ]; }; then
+                echo "  A Wi-Fi password has 8 to 63 characters."
+                continue
+            fi
+
+            rm -f /var/lib/iwd/*.psk /var/lib/iwd/*.open
+            if [ -n "$passphrase" ]; then
+                wifi_file="/var/lib/iwd/$(iwd_name "$ssid").psk"
+            else
+                wifi_file="/var/lib/iwd/$(iwd_name "$ssid").open"
+            fi
+            # written whole, then moved in: iwd reads a file as soon as it appears
+            tmp="/var/lib/iwd/.joining.tmp"
+            if [ -n "$passphrase" ]; then
+                printf '[Security]\nPassphrase=%s\n' "$(iwd_passphrase "$passphrase")" >"$tmp"
+            else
+                : >"$tmp"
+            fi
+            chmod 0600 "$tmp"
+            mv "$tmp" "$wifi_file"
+
+            printf '  Joining %s (up to 45 seconds)…\n' "$ssid"
+            if error="$(wifi_connect "$station" "$path" "$ssid")"; then
+                printf '  \e[1;92mJoined %s.\e[0;97m\n' "$ssid"
+                return 0
+            fi
+            echo "  Couldn't join $ssid: is the password right? ($error)"
+            case "$(choose "  Then" "Try again" "Pick another network" "Back")" in
+                "Try again") ;;
+                Pick*) continue 2 ;;
+                Back) return 1 ;;
+            esac
+        done
+    done
+}
+
 # fixed or automatic addressing: prints the [Network] lines for a .network file
 ask_addressing() {
     local address gateway dns
@@ -248,7 +436,7 @@ network_file() {
 # ask_network: wired or Wi-Fi (the install needs one: the first boot downloads the game's packages)
 # ask_network repair: also "no network", once the machine's set up
 ask_network() {
-    local network="$MOUNT/etc/systemd/network" kind ssid passphrase file ways=("Wired" "Wi-Fi")
+    local network="$MOUNT/etc/systemd/network" kind ways=("Wired" "Wi-Fi")
     [ "${1:-}" != repair ] || ways+=("No network (nothing can reach the machine, SSH included)")
     echo "Network:"
     kind="$(choose "  Connect by" "${ways[@]}")"
@@ -268,17 +456,14 @@ ask_network() {
             systemctl --root "$MOUNT" disable iwd.service >/dev/null 2>&1 || true
             ;;
         Wi-Fi)
-            ssid="$(ask "  Network name (SSID)")"
-            read -r -s -p "  Password (Enter: none): " passphrase; echo
-            install -d -m 0700 "$MOUNT/var/lib/iwd"
-            if [ -n "$passphrase" ]; then
-                file="$MOUNT/var/lib/iwd/$(iwd_name "$ssid").psk"
-                printf '[Security]\nPassphrase=%s\n' "$passphrase" >"$file"
-            else
-                file="$MOUNT/var/lib/iwd/$(iwd_name "$ssid").open"
-                : >"$file"
+            # joined here first, so a wrong password is found now, not at the machine's boot
+            if ! wifi_join; then
+                ask_network "$@"
+                return
             fi
-            chmod 0600 "$file"
+            install -d -m 0700 "$MOUNT/var/lib/iwd"
+            cp "$wifi_file" "$MOUNT/var/lib/iwd/"
+            chmod 0600 "$MOUNT/var/lib/iwd/$(basename "$wifi_file")"
             network_file wlan "$(ask_addressing)" "$network/80-wifi.network"
             # a cable still works, plugged in
             network_file ether DHCP=yes "$network/80-wired.network"
@@ -475,6 +660,8 @@ network_up() {
     local file
     compgen -G "$MOUNT/etc/systemd/network/80-*.network" >/dev/null || return 1
     install -d /run/systemd/network /var/lib/iwd
+    # what an earlier try left (the network may have changed since)
+    rm -f /run/systemd/network/80-*.network
     # iwd keeps Wi-Fi passwords in /var/lib/iwd: here that's in memory, never on the stick
     mountpoint -q /var/lib/iwd || mount -t tmpfs -o mode=0700 tmpfs /var/lib/iwd
     cp "$MOUNT"/etc/systemd/network/80-*.network /run/systemd/network/
@@ -486,7 +673,7 @@ network_up() {
     fi
     systemctl start systemd-networkd.service systemd-resolved.service
     networkctl reload
-    echo "  Connecting…"
+    echo "  Connecting (up to 45 seconds)…"
     /usr/lib/systemd/systemd-networkd-wait-online --any --ipv4 --timeout=45 >/dev/null 2>&1
 }
 
@@ -523,8 +710,16 @@ network_copy() {
     [ -n "$want_game_copy$want_keys_copy$want_deploy_key" ] || return 0
     [ -z "$want_deploy_key" ] || machine_key
     echo
-    if ! network_up; then
-        echo "  This stick can't reach the network, so nothing can be copied over it."
+    until network_up; do
+        echo "  This stick can't reach the network."
+        case "$(choose "  Then" "Try again" "Change the network" "Go on without copying")" in
+            "Try again") continue ;;
+            Change*)
+                ask_network
+                continue
+                ;;
+        esac
+        echo "  Nothing can be copied over the network, then."
         if [ -n "$want_deploy_key" ]; then
             echo
             echo "  The machine's key, to add for the game's git repo:"
@@ -533,7 +728,7 @@ network_copy() {
         want_game_copy="" want_keys_copy="" want_deploy_key=""
         pause
         return 0
-    fi
+    done
 
     password="$(printf '%04d-%04d' $((SRANDOM % 10000)) $((SRANDOM % 10000)))"
     id install >/dev/null 2>&1 || useradd --home-dir "$COPY_HOME" --shell /bin/sh install
@@ -657,6 +852,7 @@ install_disk() {
     [ -n "$root" ] || { echo "No root partition on $disk after writing it."; pause; return 1; }
 
     mount_root
+    own_home
     echo
     ask_password
     echo
@@ -699,6 +895,7 @@ repair() {
     disk="${choice%% *}"
     root="$(root_partition "$disk")"
     mount_root
+    own_home
 
     while true; do
         banner repair
