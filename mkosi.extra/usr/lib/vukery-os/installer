@@ -177,12 +177,36 @@ ask_addressing() {
     [ -z "$dns" ] || printf 'DNS=%s\n' "$dns"
 }
 
+# what reaches the network: off in repair turns all of it off (masked), and choosing one back on
+NETWORK_UNITS=(systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service
+    iwd.service ssh.service ssh.socket)
+
+network_state() {
+    if [ -L "$MOUNT/etc/systemd/system/systemd-networkd.service" ]; then
+        echo "off"
+    elif [ -f "$MOUNT/etc/systemd/network/80-wifi.network" ]; then
+        echo "Wi-Fi"
+    else
+        echo "wired"
+    fi
+}
+
+# ask_network: wired or Wi-Fi (the install needs one: the first boot downloads the game's packages)
+# ask_network repair: also "no network", once the machine's set up
 ask_network() {
-    local network="$MOUNT/etc/systemd/network" kind ssid passphrase file
+    local network="$MOUNT/etc/systemd/network" kind ssid passphrase file ways=("Wired" "Wi-Fi")
+    [ "${1:-}" != repair ] || ways+=("No network (nothing can reach the machine, SSH included)")
     echo "Network:"
-    kind="$(choose "  Connect by" "Wired" "Wi-Fi")"
+    kind="$(choose "  Connect by" "${ways[@]}")"
+    if [ "${kind%% *}" = No ] && [ -f "$MOUNT/etc/vukery-os/firstboot.conf" ]; then
+        echo "  The machine still has to download what it was given (SSH keys, the game)."
+        echo "  Boot it with the network once, then turn the network off."
+        pause
+        return
+    fi
     rm -f "$network"/80-wired.network "$network"/80-wifi.network
     rm -f "$MOUNT"/var/lib/iwd/*.psk "$MOUNT"/var/lib/iwd/*.open
+    systemctl --root "$MOUNT" unmask "${NETWORK_UNITS[@]}" >/dev/null 2>&1 || true
 
     case "$kind" in
         Wired)
@@ -208,6 +232,12 @@ ask_network() {
             printf '# vukery-os installer: wired, as well.\n[Match]\nType=ether\n\n[Network]\nDHCP=yes\n' \
                 >"$network/80-wired.network"
             systemctl --root "$MOUNT" enable iwd.service >/dev/null
+            ;;
+        No*)
+            systemctl --root "$MOUNT" disable iwd.service >/dev/null 2>&1 || true
+            systemctl --root "$MOUNT" mask "${NETWORK_UNITS[@]}" >/dev/null
+            echo "  Off. Repair, Network, turns it back on."
+            pause
             ;;
     esac
 }
@@ -394,14 +424,15 @@ repair() {
 
     while true; do
         banner repair
-        printf 'Machine: %s on %s\n\n' "$(cat "$MOUNT/etc/hostname")" "$disk"
+        printf 'Machine: %s on %s, network: %s\n\n' \
+            "$(cat "$MOUNT/etc/hostname")" "$disk" "$(network_state)"
         item="$(choose "Change" \
             "Network" "Sound" "Machine name" "Password (${admin:-?})" \
             "SSH keys (at the next boot)" "Game (from a drive, or git)" \
             "Done: restart")"
         echo
         case "$item" in
-            Network) ask_network ;;
+            Network) ask_network repair ;;
             Sound) ask_sound ;;
             "Machine name") ask_name ;;
             Password*)

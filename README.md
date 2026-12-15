@@ -41,7 +41,8 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
 Boot the stick again and choose **Repair**. It erases nothing. You can change
 the machine's:
 
-- network;
+- network, including **no network**: once the game is set up, nothing can
+  reach the machine, SSH included, until Repair turns the network back on;
 - sound card;
 - name;
 - your password;
