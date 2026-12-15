@@ -1,0 +1,6 @@
+notes/
+*.img
+*.raw
+*.iso
+mkosi.output/
+mkosi.cache/
