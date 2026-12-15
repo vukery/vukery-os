@@ -15,7 +15,9 @@ ADMIN="$(cat /etc/vukery-os/admin 2>/dev/null || true)"
 
 as_game() { runuser -u vukery -- env HOME=/home/vukery "$@"; }
 
-printf '\n    \e[1mvuk\e[0m\e[1;92m_\e[0m   setting up this machine\n\n'
+# vukery's colors on the console, as in the installer: ink, cream and the cursor's lime
+printf '\e]P0101014\e]P76b6b75\e]P8a9a69f\e]P23e8a12\e]PAb6f35c\e]PFf4f1ea\e[0;97;40m\e[2J\e[H'
+printf '\n    \e[1;97mvuk\e[1;92m_\e[0;97m   setting up this machine\n\n'
 
 if [ -n "$SSH_KEYS" ] && [ -n "$ADMIN" ]; then
     echo "SSH keys, from $SSH_KEYS"

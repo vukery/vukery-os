@@ -18,15 +18,44 @@ GAME_DIR=/home/vukery/game
 
 disk="" root=""
 
+# vukery's colors on the console (as on vukery.com): ink, gray, cream and the cursor's lime
+theme() {
+    [ "${TERM:-linux}" = linux ] || return 0
+    printf '\e]P0101014'        # black: the ink background
+    printf '\e]P76b6b75'        # gray: outlines
+    printf '\e]P8a9a69f'        # dark gray: hints
+    printf '\e]P23e8a12'        # green
+    printf '\e]PAb6f35c'        # bright green: the cursor, what to answer
+    printf '\e]PFf4f1ea'        # bright white: cream text
+    printf '\e[0;97;40m'
+}
+
+# a pinball cabinet, its backbox saying vuk_, and what this screen is beside it
 banner() {
+    local g=$'\e[0;37m' c=$'\e[0;97m' b=$'\e[1;97m' l=$'\e[1;92m' d=$'\e[0;90m' r=$'\e[0;97m'
+    theme
     clear
-    printf '\n\n    \e[1mvuk\e[0m\e[1;92m_\e[0m   vukery-os %s\n\n' "${1:-installer}"
+    printf '\n'
+    printf '  %s┌──────────────────┐%s\n' "$g" "$r"
+    printf '  %s│                  │%s\n' "$g" "$r"
+    printf '  %s│       %svuk%s_%s       │%s     %svukery-os%s %s\n' \
+        "$g" "$b" "$l" "$g" "$r" "$b" "$c" "${1:-installer}"
+    printf '  %s│                  │%s     %spinball, straight from the power switch%s\n' \
+        "$g" "$r" "$d" "$r"
+    printf '  %s└─┬──────────────┬─┘%s\n' "$g" "$r"
+    printf '  %s  │ ╲     %s●%s    ╱ │%s\n' "$g" "$l" "$g" "$r"
+    printf '  %s  │  ╲        ╱  │%s\n' "$g" "$r"
+    printf '  %s  │  %s▀▄%s      %s▄▀%s  │%s\n' "$g" "$l" "$g" "$l" "$g" "$r"
+    printf '  %s  ├──────────────┤%s\n' "$g" "$r"
+    printf '  %s  │   ┌─┐  ┌─┐   │%s\n' "$g" "$r"
+    printf '  %s  └┬────────────┬┘%s\n' "$g" "$r"
+    printf '  %s   ┴            ┴%s\n\n' "$g" "$r"
 }
 
 ask() {
     local question="$1" default="${2:-}" answer
     if [ -n "$default" ]; then
-        read -r -p "$question [$default]: " answer
+        read -r -p "$question "$'\e[1;92m'"[$default]"$'\e[0;97m'": " answer
         printf '%s' "${answer:-$default}"
     else
         read -r -p "$question: " answer

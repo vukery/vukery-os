@@ -13,6 +13,8 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
 
 ## Installing a machine
 
+![The installer](assets/installer.png)
+
 1. Download `vukery-os-<version>.img.xz` from the
    [releases](https://github.com/vukery/vukery-os/releases).
 2. Flash it to a USB stick (4 GB or more) with balenaEtcher, Raspberry Pi
