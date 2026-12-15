@@ -413,8 +413,51 @@ copy_game() {
 }
 
 # the game: from a drive (this stick's VUKERY, or another), or by git at the next boot
+# a GitHub, GitLab or Bitbucket https URL as its SSH one (git@host:owner/repo.git): with the
+# machine's key, a private repo clones and pulls without a user name or password
+ssh_url() {
+    local url="$1" path
+    if [[ "$url" =~ ^https://(github\.com|gitlab\.com|bitbucket\.org)/(.+)$ ]]; then
+        path="${BASH_REMATCH[2]%/}"
+        printf 'git@%s:%s.git\n' "${BASH_REMATCH[1]}" "${path%.git}"
+    else
+        printf '%s\n' "$url"
+    fi
+}
+
+# the machine's own SSH key (vukery's), made once, for the game's git host to accept
+machine_key() {
+    local ssh="$MOUNT/home/vukery/.ssh" owner
+    owner="$(awk -F: '$1 == "vukery" { print $3 ":" $4 }' "$MOUNT/etc/passwd")"
+    if [ ! -f "$ssh/id_ed25519" ]; then
+        install -d -m 0700 "$ssh"
+        ssh-keygen -q -t ed25519 -N "" -C "vukery-os" -f "$ssh/id_ed25519"
+        # git hosts are trusted the first time (there's no one there to say yes)
+        printf 'Host *\n    StrictHostKeyChecking accept-new\n' >"$ssh/config"
+        chown -R "$owner" "$ssh"
+    fi
+}
+
+# show the machine's key, and where it goes, until it's added
+show_machine_key() {
+    local url="$1"
+    machine_key
+    echo
+    echo "  Add this machine's key to the game's repository, read only:"
+    case "$url" in
+        *github.com*) echo "  GitHub: the repo's Settings > Deploy keys > Add deploy key" ;;
+        *gitlab.com*) echo "  GitLab: the project's Settings > Repository > Deploy keys" ;;
+        *bitbucket.org*) echo "  Bitbucket: the repo's Repository settings > Access keys" ;;
+        *) echo "  (the git host's deploy keys, or your account's SSH keys)" ;;
+    esac
+    echo
+    printf '  \e[1;92m%s\e[0;97m\n' "$(cat "$MOUNT/home/vukery/.ssh/id_ed25519.pub")"
+    echo
+    pause
+}
+
 ask_game() {
-    local found choice game branch
+    local found choice game branch https
     mapfile -t found < <(games "${1:-}")
     if [ "${#found[@]}" -gt 0 ]; then
         echo "  Found a game:"
@@ -430,10 +473,21 @@ ask_game() {
         esac
     fi
 
-    game="$(ask "  The game's git URL (Enter: none)")"
+    game="$(ask "  The game's git URL, SSH best (git@github.com:you/game.git; Enter: none)")"
     [ -n "$game" ] || return 0
+    https=""
+    if [ "$(ssh_url "$game")" != "$game" ]; then
+        https="$game"
+        game="$(ssh_url "$game")"
+        echo "  Over SSH: $game"
+    fi
+    case "$game" in
+        git@* | ssh://*) show_machine_key "$game" ;;
+    esac
     branch="$(ask "  Its branch (Enter: the default)")"
     firstboot_set GAME "$game"
+    # a public repo still downloads over https if the key wasn't added
+    firstboot_set GAME_HTTPS "$https"
     firstboot_set BRANCH "$branch"
     firstboot_set REPLACE_GAME yes
     echo "  It's downloaded at the next boot."

@@ -7,7 +7,7 @@ set -euo pipefail
 CONF=/etc/vukery-os/firstboot.conf
 GAME_DIR=/home/vukery/game
 
-SSH_KEYS="" GAME="" BRANCH="" REPLACE_GAME="" SOUND=""
+SSH_KEYS="" GAME="" GAME_HTTPS="" BRANCH="" REPLACE_GAME="" SOUND=""
 # GAME_PACKAGES=yes: the installer copied the game in; its packages are set up below
 # shellcheck source=/dev/null
 . "$CONF"
@@ -54,7 +54,11 @@ if [ -n "$GAME" ]; then
         echo "The game, from $GAME"
         clone=(git clone -q)
         [ -z "$BRANCH" ] || clone+=(--branch "$BRANCH")
-        as_game "${clone[@]}" "$GAME" "$GAME_DIR"
+        if ! as_game "${clone[@]}" "$GAME" "$GAME_DIR"; then
+            [ -n "$GAME_HTTPS" ] || exit 1
+            echo "Not over SSH (is the machine's key added?): from $GAME_HTTPS"
+            as_game "${clone[@]}" "$GAME_HTTPS" "$GAME_DIR"
+        fi
     fi
 fi
 if [ -d "$GAME_DIR" ]; then
