@@ -32,6 +32,11 @@ systemctl enable \
 systemctl disable getty@tty1.service
 # no time zone or keyboard questions at the first boot: the installer asked them
 systemctl mask systemd-firstboot.service
+# no TPM measurements (they're for disk encryption tied to the TPM): they fail at boot without one
+systemctl mask systemd-pcrlock-firmware-code.service systemd-pcrlock-firmware-config.service \
+    systemd-pcrlock-make-policy.service systemd-pcrlock-machine-id.service \
+    systemd-pcrlock-file-system.service systemd-pcrlock-secureboot-authority.service \
+    systemd-pcrlock-secureboot-policy.service
 # Wi-Fi only where the installer set it up (it enables iwd then)
 systemctl disable iwd.service 2>/dev/null || true
 # updates happen when you choose (sudo apt upgrade), never mid-game
