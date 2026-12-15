@@ -132,7 +132,8 @@ game_name() {
     printf '%s' "$name" | tr 'A-Z_ .' 'a-z---' | tr -cd 'a-z0-9-' | sed 's/^-*//' | cut -c1-63
 }
 
-# the machine's name on the network (name.local, by avahi): every machine on one network needs its own
+# the machine's name on the network: name.local, by resolved's multicast DNS. Every machine on
+# one network needs its own.
 ask_name() {
     local name current suggested
     current="$(cat "$MOUNT/etc/hostname" 2>/dev/null || true)"
@@ -200,7 +201,7 @@ ask_addressing() {
 
 # what reaches the network: off in repair turns all of it off (masked), and choosing one back on
 NETWORK_UNITS=(systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service
-    iwd.service ssh.service ssh.socket avahi-daemon.service avahi-daemon.socket)
+    iwd.service ssh.service ssh.socket)
 
 network_state() {
     if [ -L "$MOUNT/etc/systemd/system/systemd-networkd.service" ]; then
@@ -210,6 +211,13 @@ network_state() {
     else
         echo "wired"
     fi
+}
+
+# a .network file for one type of link (ether, wlan): its addressing, and name.local on it
+network_file() {
+    local type="$1" addressing="$2" file="$3"
+    printf '# vukery-os installer.\n[Match]\nType=%s\n\n[Network]\nMulticastDNS=yes\n%s\n' \
+        "$type" "$addressing" >"$file"
 }
 
 # ask_network: wired or Wi-Fi (the install needs one: the first boot downloads the game's packages)
@@ -231,8 +239,7 @@ ask_network() {
 
     case "$kind" in
         Wired)
-            printf '# vukery-os installer: wired.\n[Match]\nType=ether\n\n[Network]\n%s\n' \
-                "$(ask_addressing)" >"$network/80-wired.network"
+            network_file ether "$(ask_addressing)" "$network/80-wired.network"
             systemctl --root "$MOUNT" disable iwd.service >/dev/null 2>&1 || true
             ;;
         Wi-Fi)
@@ -247,11 +254,9 @@ ask_network() {
                 : >"$file"
             fi
             chmod 0600 "$file"
-            printf '# vukery-os installer: Wi-Fi (iwd joins it).\n[Match]\nType=wlan\n\n[Network]\n%s\n' \
-                "$(ask_addressing)" >"$network/80-wifi.network"
+            network_file wlan "$(ask_addressing)" "$network/80-wifi.network"
             # a cable still works, plugged in
-            printf '# vukery-os installer: wired, as well.\n[Match]\nType=ether\n\n[Network]\nDHCP=yes\n' \
-                >"$network/80-wired.network"
+            network_file ether DHCP=yes "$network/80-wired.network"
             systemctl --root "$MOUNT" enable iwd.service >/dev/null
             ;;
         No*)
@@ -282,8 +287,9 @@ ask_sound() {
         rm -f "$MOUNT/etc/asound.conf"
     else
         card="${card%%  *}"
-        printf '# vukery-os installer: the card the game plays on.\ndefaults.pcm.card %s\ndefaults.ctl.card %s\n' \
-            "$card" "$card" >"$MOUNT/etc/asound.conf"
+        printf '# vukery-os installer: the card the game plays on.\n' >"$MOUNT/etc/asound.conf"
+        printf 'defaults.pcm.card %s\ndefaults.ctl.card %s\n' \
+            "$card" "$card" >>"$MOUNT/etc/asound.conf"
     fi
     # turned up and unmuted at the next boot (the game sets its own volume)
     firstboot_set SOUND yes
@@ -458,7 +464,12 @@ repair() {
             Sound) ask_sound ;;
             "Machine name") ask_name ;;
             Password*)
-                if [ -n "$admin" ]; then ask_password "$admin"; else echo "No user recorded."; pause; fi
+                if [ -n "$admin" ]; then
+                    ask_password "$admin"
+                else
+                    echo "No user recorded."
+                    pause
+                fi
                 ;;
             "SSH keys"*) ask_ssh_keys ;;
             Game*)

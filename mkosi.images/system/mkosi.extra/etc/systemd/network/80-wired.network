@@ -1,6 +1,7 @@
-# Wired network, by DHCP.
+# Wired network, by DHCP, answering as name.local.
 [Match]
 Type=ether
 
 [Network]
 DHCP=yes
+MulticastDNS=yes

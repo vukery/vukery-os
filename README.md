@@ -64,7 +64,8 @@ Packages come without anything they only recommend:
 - **sound:** ALSA, played through OpenAL, with no sound server;
 - **video and sound decoding:** the `ffmpeg` command;
 - **the game:** `git`, and `uv` with Python 3.15 already installed;
-- **finding it:** avahi, so the machine answers as `<name>.local` (`ssh you@grand-prix.local`);
+- **finding it:** the machine answers as `<name>.local` (`ssh you@grand-prix.local`),
+  by systemd-resolved's multicast DNS, with no extra daemon;
 - **access:** SSH (keys only, once yours are in), and `sudo` for your user;
 - **the network:** wired, by DHCP (systemd-networkd).
 
