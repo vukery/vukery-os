@@ -38,6 +38,18 @@ theme() {
     printf '\e[0;97;40m'
 }
 
+# big text: Terminus Bold at 32 px tall (about 33 lines on a 1080p screen), and doubled on a
+# screen 1400 px tall or more, so it fills as much of the screen as the installer needs
+big_text() {
+    local font=/usr/share/consolefonts/Uni2-TerminusBold32x16.psf.gz height
+    [ -f "$font" ] || return 0
+    height="$(cut -d, -f2 /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 0)"
+    if [ "${height:-0}" -ge 1400 ]; then
+        setfont -d "$font" 2>/dev/null && return 0
+    fi
+    setfont "$font" 2>/dev/null || true
+}
+
 # a pinball cabinet, its backbox saying vuk_, and what this screen is beside it
 banner() {
     local g=$'\e[0;37m' c=$'\e[0;97m' b=$'\e[1;97m' l=$'\e[1;92m' d=$'\e[0;90m' r=$'\e[0;97m'
@@ -728,7 +740,7 @@ take_keys() {
 # what was asked for, over the network: this stick opens a login, install, with a password shown
 # here, and says what to copy (scp) from a computer on the same network; then it closes it
 network_copy() {
-    local password here step=0
+    local password here code
     [ -n "$want_game_copy$want_keys_copy$want_deploy_key" ] || return 0
     [ -z "$want_deploy_key" ] || machine_key
     echo
@@ -765,29 +777,36 @@ network_copy() {
     systemctl start ssh.service
     here="$(address)"
 
-    banner "installer: copy"
-    printf 'From a computer on the same network, password \e[1;92m%s\e[0;97m:\n\n' "$password"
-    if [ -n "$want_game_copy" ]; then
-        step=$((step + 1))
-        echo "$step. The game (its folder, with config/ in it):"
-        echo "     scp -r ./your-game install@$COPY_HOST:game"
+    # what vuk in sends (wants), where the deploy key goes, and the code: the password, then the
+    # start of the SHA-256 of this stick's host key, so vuk in knows it's talking to this stick
+    printf '%s\n' "${want_game_copy:+game}" "${want_keys_copy:+keys}" \
+        "${want_deploy_key:+deploy}" >"$COPY_HOME/wants"
+    printf '%s\n' "$want_deploy_key" >"$COPY_HOME/deploy-for"
+    chown install:install "$COPY_HOME/wants" "$COPY_HOME/deploy-for"
+    code="$password-$(awk '{ print $2 }' /etc/ssh/ssh_host_ed25519_key.pub |
+        base64 -d | sha256sum | cut -c1-4)"
+
+    banner "installer: pairing"
+    echo "On a computer on the same network, in the game's folder:"
+    echo
+    printf '      \e[1;92mvuk in %s\e[0;97m\n' "$code"
+    echo
+    printf '\e[0;90m  If %s isn'"'"'t found:  vuk in %s %s\n' "$COPY_HOST" "$code" "$here"
+    echo "  It sends:${want_game_copy:+ the game}${want_keys_copy:+ your SSH keys}" \
+        "${want_deploy_key:+(and shows the deploy key of this machine)}"
+    printf '  No vukery on that computer? Press Enter to go on without it.\e[0;97m\n'
+    # until vuk in says it's done, or Enter
+    until [ -e "$COPY_HOME/done" ]; do
+        if read -r -t 1 _; then
+            break
+        fi
+    done
+    if [ -n "$want_deploy_key" ] && [ ! -e "$COPY_HOME/done" ]; then
         echo
-    fi
-    if [ -n "$want_keys_copy" ]; then
-        step=$((step + 1))
-        echo "$step. Your SSH key, to log in as vukery:"
-        echo "     scp ~/.ssh/id_ed25519.pub install@$COPY_HOST:keys"
-        echo
-    fi
-    if [ -n "$want_deploy_key" ]; then
-        step=$((step + 1))
-        echo "$step. The machine's key, a deploy key for the game's repo ($want_deploy_key):"
-        echo "     scp install@$COPY_HOST:deploy-key.pub ."
+        echo "  The machine's key, to add for the game's git repo:"
         deploy_key_help "$want_deploy_key"
-        echo
+        pause
     fi
-    printf '\e[0;90mIf %s isn'"'"'t found, use %s instead.\e[0;97m\n\n' "$COPY_HOST" "$here"
-    pause "Press Enter once it's done."
     systemctl stop ssh.service ssh.socket 2>/dev/null || true
     passwd -q -l install
     echo
@@ -956,6 +975,7 @@ repair() {
 }
 
 main() {
+    big_text
     banner
     [ -r "$IMAGE" ] || { echo "This stick has no vukery-os image in it."; sleep 30; exit 1; }
     case "$(choose "Do" "Install vukery-os (erases a disk)" \
