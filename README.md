@@ -8,8 +8,10 @@ straight into its game.
 vukery-os is Debian with only what a game needs. There's no desktop, no
 display manager and no window manager: X goes straight into the game.
 
-**Status: just started. The image hasn't been booted on a machine yet.** Its
-docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
+**Status: early.** The [releases](https://github.com/vukery/vukery-os/releases)
+install and run Grand Prix (an Intel PC with a USB sound card); COMBAT is next,
+and other machines haven't tried it yet. Its user docs are with vukery's, in
+[Running a machine: vukery-os](https://github.com/vukery/vukery/blob/main/docs/running/vukery-os.md).
 
 ## Installing a machine
 
@@ -48,15 +50,20 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
 
      It checks it's talking to that stick, sends the game and your SSH keys,
      and prints the machine's deploy key to add on the git host. The installer
-     moves on by itself;
+     moves on by itself. With no vukery on that computer, press Enter to go on
+     without it;
    - a name for the machine, suggested from the game (`grand-prix`): it's
      `<name>.local` on the network, so each machine needs its own;
    - the time zone;
    - which way up the screen is mounted (Grand Prix's is upside down);
    - the sound card the game plays on.
-6. Take the stick out and restart. The first boot, with the network plugged
-   in, downloads your keys and the game. From then on, the game starts at
-   every boot.
+6. Take the stick out and restart, with the network plugged in. The first
+   boot downloads what's left (a game from git, keys from a URL) and sets up
+   the game's packages, which takes a few minutes. From then on, the game
+   starts at every boot.
+
+The installer's text is big: Terminus Bold, doubled on screens 1400 pixels
+tall or more.
 
 ## Changing it later: Repair
 
@@ -69,7 +76,7 @@ the machine's:
 - screen rotation;
 - sound card;
 - name;
-- your password;
+- the `vukery` password;
 - SSH keys, copied over the network or downloaded at the next boot;
 - game, from a drive (put it in the stick's `game` folder), by git, or copied
   over the network: the one there now is kept as `game.previous`.
@@ -83,17 +90,32 @@ Packages come without anything they only recommend:
 
 - **X, with no desktop or window manager:** Xorg (with its built-in
   `modesetting` driver), `xinit`, `xrandr`, Mesa for OpenGL, and firmware for
-  AMD and Intel GPUs and Realtek network cards;
-- **sound:** ALSA, played through OpenAL, with no sound server;
+  AMD and Intel GPUs, Realtek network cards and common Wi-Fi cards (Intel,
+  Realtek, Atheros, MediaTek);
+- **sound:** ALSA, played through OpenAL, with no sound server. The installer
+  sets the card by its name, so a USB card stays the one used;
 - **video and sound decoding:** the `ffmpeg` command;
 - **the game:** `git`, and `uv` with Python 3.15 already installed;
-- **finding it:** the machine answers as `<name>.local` (`ssh you@grand-prix.local`),
+- **finding it:** the machine answers as `<name>.local` (`ssh vukery@grandprix.local`),
   by systemd-resolved's multicast DNS, with no extra daemon;
 - **access:** SSH as `vukery` (password `pinball` unless you changed it; keys only, once yours
   are in), with `sudo`;
-- **the network:** wired, by DHCP (systemd-networkd).
+- **the network:** wired or Wi-Fi (iwd), by DHCP or a fixed address
+  (systemd-networkd).
 
-The game runs as the `vukery` user, which has no password and no sudo:
+**Switching it off at the wall is fine.** Machines are, every day:
+
+- the disk is checked and repaired at every boot (`fsck.repair=yes`), with
+  no one there to answer;
+- vukery writes each data file whole and on the disk before it replaces the
+  old one (vukery 0.0.93 and later), so audits, settings and high scores
+  survive a power cut.
+
+**The boot is quiet:** no status lines over the game's screen
+(`systemd.show_status=no`), and no TPM services, which fail on a PC with no
+TPM. `systemctl --failed` and `journalctl -b` still have it all.
+
+The game runs as the `vukery` user, the same one you log in as:
 
 - **Starting:** `vukery.service` logs it in on the first console and starts
   X with `uv run vuk us` as its only program.
