@@ -2,13 +2,16 @@
 # Inside the system image, after its packages: the game's user, uv, Python, and what starts.
 set -euxo pipefail   # -x: the build log shows each step, and so which one failed
 
-# the game runs as vukery: no password, no sudo, no shell (its groups made if the image lacks one)
-for group in dialout audio video render input; do
+# vukery runs the game, and is the login for SSH and the console: password pinball until the
+# installer changes it, and sudo (its groups made if the image lacks one)
+for group in dialout audio video render input sudo; do
     getent group "$group" >/dev/null || groupadd --system "$group"
 done
-useradd --create-home --shell /usr/sbin/nologin \
-    --groups dialout,audio,video,render,input vukery
-passwd --lock vukery
+useradd --create-home --shell /bin/bash \
+    --groups dialout,audio,video,render,input,sudo vukery
+echo vukery:pinball | chpasswd
+install -d /etc/vukery-os
+echo vukery >/etc/vukery-os/admin
 
 # uv, and the Python games use (so the first boot only downloads the game)
 curl -LsSf https://astral.sh/uv/install.sh |

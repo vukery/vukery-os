@@ -30,7 +30,7 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
      wiping it;
    - a name for the machine, suggested from the game (`grand-prix`): it's
      `<name>.local` on the network, so each machine needs its own;
-   - your user name and password;
+   - a new password for `vukery` (Enter keeps `pinball`);
    - the network: wired or Wi-Fi, automatic or a fixed address;
    - the time zone;
    - which way up the screen is mounted (Grand Prix's is upside down);
@@ -72,7 +72,8 @@ Packages come without anything they only recommend:
 - **the game:** `git`, and `uv` with Python 3.15 already installed;
 - **finding it:** the machine answers as `<name>.local` (`ssh you@grand-prix.local`),
   by systemd-resolved's multicast DNS, with no extra daemon;
-- **access:** SSH (keys only, once yours are in), and `sudo` for your user;
+- **access:** SSH as `vukery` (password `pinball` unless you changed it; keys only, once yours
+  are in), with `sudo`;
 - **the network:** wired, by DHCP (systemd-networkd).
 
 The game runs as the `vukery` user, which has no password and no sudo:

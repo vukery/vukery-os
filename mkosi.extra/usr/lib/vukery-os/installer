@@ -180,28 +180,19 @@ ask_name() {
     printf '127.0.1.1\t%s\n' "$name" >>"$MOUNT/etc/hosts"
 }
 
+# vukery is the login for SSH and the console (and runs the game); its password is pinball until
+# it's changed here
 ask_password() {
-    local admin="$1" password again
+    local password again
+    echo "Log in over SSH (or on the console, Ctrl+Alt+F2) as vukery."
     while true; do
-        read -r -s -p "  Password for $admin: " password; echo
+        read -r -s -p "  New password (Enter keeps pinball): " password; echo
+        [ -z "$password" ] && return 0
         read -r -s -p "  Again: " again; echo
-        [ -n "$password" ] && [ "$password" = "$again" ] && break
+        [ "$password" = "$again" ] && break
         echo "  They don't match."
     done
-    printf '%s:%s\n' "$admin" "$password" | chpasswd --root "$MOUNT"
-}
-
-ask_admin() {
-    local admin
-    echo "Your user, for SSH and the console (it can use sudo):"
-    admin="$(ask "  User name")"
-    until [[ "$admin" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$admin" != vukery ]; do
-        echo "  Lowercase letters and numbers, and not vukery."
-        admin="$(ask "  User name")"
-    done
-    useradd --root "$MOUNT" --create-home --shell /bin/bash --groups sudo "$admin"
-    printf '%s\n' "$admin" >"$MOUNT/etc/vukery-os/admin"
-    ask_password "$admin"
+    printf 'vukery:%s\n' "$password" | chpasswd --root "$MOUNT"
 }
 
 # an iwd network file's name: the SSID itself, or = and its hex when it has other characters
@@ -479,7 +470,7 @@ install_disk() {
     echo
     ask_name
     echo
-    ask_admin
+    ask_password
     echo
     ask_network
     echo
@@ -502,7 +493,7 @@ install_disk() {
 # ---- repair
 
 repair() {
-    local found choice item admin
+    local found choice item
     mapfile -t found < <(installed)
     if [ "${#found[@]}" -eq 0 ]; then
         echo "No disk has vukery-os on it."
@@ -514,7 +505,6 @@ repair() {
     disk="${choice%% *}"
     root="$(root_partition "$disk")"
     mount_root
-    admin="$(cat "$MOUNT/etc/vukery-os/admin" 2>/dev/null || true)"
 
     while true; do
         banner repair
@@ -522,7 +512,7 @@ repair() {
             "$(cat "$MOUNT/etc/hostname")" "$disk" "$(network_state)"
         item="$(choose "Change" \
             "Network" "Time zone" "Screen rotation" "Sound" "Machine name" \
-            "Password (${admin:-?})" \
+            "Password (vukery)" \
             "SSH keys (at the next boot)" "Game (from a drive, or git)" \
             "Done: restart")"
         echo
@@ -532,14 +522,7 @@ repair() {
             "Screen rotation") ask_rotation ;;
             Sound) ask_sound ;;
             "Machine name") ask_name ;;
-            Password*)
-                if [ -n "$admin" ]; then
-                    ask_password "$admin"
-                else
-                    echo "No user recorded."
-                    pause
-                fi
-                ;;
+            Password*) ask_password ;;
             "SSH keys"*) ask_ssh_keys ;;
             Game*)
                 ask_game "$disk"
