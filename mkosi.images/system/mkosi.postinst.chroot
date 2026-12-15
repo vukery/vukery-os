@@ -1,8 +1,11 @@
 #!/bin/bash
 # Inside the system image, after its packages: the game's user, uv, Python, and what starts.
-set -euo pipefail
+set -euxo pipefail   # -x: the build log shows each step, and so which one failed
 
-# the game runs as vukery: no password, no sudo, no shell
+# the game runs as vukery: no password, no sudo, no shell (its groups made if the image lacks one)
+for group in dialout audio video render input; do
+    getent group "$group" >/dev/null || groupadd --system "$group"
+done
 useradd --create-home --shell /usr/sbin/nologin \
     --groups dialout,audio,video,render,input vukery
 passwd --lock vukery
