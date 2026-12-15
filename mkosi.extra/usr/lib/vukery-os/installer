@@ -1,6 +1,12 @@
 #!/bin/bash
-# The vukery-os USB installer: pick a disk, write vukery-os to it, set up its first user. Runs on
-# the first console as the stick boots. Offline: the game comes down at the disk's first boot.
+# The vukery-os USB installer, on the first console as the stick boots:
+#
+# - Install: pick a disk, write vukery-os to it, then set up its user, network and sound;
+# - Repair: change an installed machine's network, sound, name, password, SSH keys or game,
+#   without erasing anything.
+#
+# Offline: what needs the network (SSH keys, the game) happens at the machine's next boot
+# (vukery-os-firstboot, from /etc/vukery-os/firstboot.conf).
 set -euo pipefail
 
 IMAGE=/usr/share/vukery-os/vukery-os.raw.zst
@@ -8,9 +14,11 @@ ROOT_TYPE=4f68bce3-e8cd-4db1-96e7-fbcaf984b709        # GPT: Linux root (x86-64)
 SMALLEST=$((8 * 1024 * 1024 * 1024))                   # 8 GiB
 MOUNT=/mnt/vukery-os
 
+disk="" root=""
+
 banner() {
     clear
-    printf '\n\n    \e[1mvuk\e[0m\e[1;92m_\e[0m   vukery-os installer\n\n'
+    printf '\n\n    \e[1mvuk\e[0m\e[1;92m_\e[0m   vukery-os %s\n\n' "${1:-installer}"
 }
 
 ask() {
@@ -24,12 +32,35 @@ ask() {
     fi
 }
 
+# a numbered menu of the arguments; prints the one picked
+choose() {
+    local question="$1" n answer
+    shift
+    # on stderr: the answer is what's printed
+    for n in $(seq 1 $#); do
+        printf '  %d) %s\n' "$n" "${!n}" >&2
+    done
+    while true; do
+        answer="$(ask "$question" 1)"
+        if [[ "$answer" =~ ^[0-9]+$ ]] && [ "$answer" -ge 1 ] && [ "$answer" -le $# ]; then
+            printf '%s' "${!answer}"
+            return
+        fi
+    done
+}
+
+pause() {
+    read -r -p "${1:-Press Enter.}"
+}
+
+# ---- disks
+
 # the disk the stick is: never offered
 boot_disk() {
     lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -n 1
 }
 
-# internal disks big enough for vukery-os, one a line: NAME SIZE MODEL
+# other disks big enough for vukery-os, one a line: NAME SIZE MODEL
 disks() {
     local boot name type size model
     boot="$(boot_disk)"
@@ -41,90 +72,287 @@ disks() {
     done < <(lsblk -dbnpo NAME,TYPE,SIZE,MODEL -e 1,7,11)
 }
 
-pick_disk() {
+root_partition() {
+    lsblk -lnpo NAME,PARTTYPE "$1" | awk -v type="$ROOT_TYPE" '$2 == type { print $1; exit }'
+}
+
+mount_root() {
+    mkdir -p "$MOUNT"
+    mount "$root" "$MOUNT"
+}
+
+unmount_root() {
+    sync
+    umount "$MOUNT"
+}
+
+# disks with vukery-os on them, one a line: NAME SIZE MODEL (machine name)
+installed() {
+    local line name part host
+    while read -r line; do
+        name="${line%% *}"
+        part="$(root_partition "$name")"
+        [ -n "$part" ] || continue
+        mkdir -p "$MOUNT"
+        mount -o ro "$part" "$MOUNT" 2>/dev/null || continue
+        if [ -d "$MOUNT/etc/vukery-os" ]; then
+            host="$(cat "$MOUNT/etc/hostname" 2>/dev/null || echo '?')"
+            printf '%s (%s)\n' "$line" "$host"
+        fi
+        umount "$MOUNT"
+    done < <(disks)
+}
+
+# ---- what the machine is told at its next boot
+
+# set one value in firstboot.conf (a shell file: each value quoted)
+firstboot_set() {
+    local conf="$MOUNT/etc/vukery-os/firstboot.conf" key="$1" value="$2"
+    install -d "$MOUNT/etc/vukery-os"
+    touch "$conf"
+    chmod 0600 "$conf"
+    sed -i "/^$key=/d" "$conf"
+    printf '%s=%q\n' "$key" "$value" >>"$conf"
+}
+
+# ---- the questions, each written into the mounted machine
+
+ask_name() {
+    local name
+    name="$(ask "Machine name" "$(cat "$MOUNT/etc/hostname" 2>/dev/null || echo vukery)")"
+    until [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; do
+        echo "Lowercase letters, numbers and -."
+        name="$(ask "Machine name" vukery)"
+    done
+    printf '%s\n' "$name" >"$MOUNT/etc/hostname"
+}
+
+ask_password() {
+    local admin="$1" password again
+    while true; do
+        read -r -s -p "  Password for $admin: " password; echo
+        read -r -s -p "  Again: " again; echo
+        [ -n "$password" ] && [ "$password" = "$again" ] && break
+        echo "  They don't match."
+    done
+    printf '%s:%s\n' "$admin" "$password" | chpasswd --root "$MOUNT"
+}
+
+ask_admin() {
+    local admin
+    echo "Your user, for SSH and the console (it can use sudo):"
+    admin="$(ask "  User name")"
+    until [[ "$admin" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$admin" != vukery ]; do
+        echo "  Lowercase letters and numbers, and not vukery."
+        admin="$(ask "  User name")"
+    done
+    useradd --root "$MOUNT" --create-home --shell /bin/bash --groups sudo "$admin"
+    printf '%s\n' "$admin" >"$MOUNT/etc/vukery-os/admin"
+    ask_password "$admin"
+}
+
+# an iwd network file's name: the SSID itself, or = and its hex when it has other characters
+iwd_name() {
+    if [[ "$1" =~ ^[A-Za-z0-9_\ -]+$ ]]; then
+        printf '%s' "$1"
+    else
+        printf '=%s' "$(printf '%s' "$1" | od -An -tx1 | tr -d ' \n')"
+    fi
+}
+
+# fixed or automatic addressing: prints the [Network] lines for a .network file
+ask_addressing() {
+    local address gateway dns
+    address="$(ask "  Fixed address, like 192.168.1.50/24 (Enter: automatic)")"
+    if [ -z "$address" ]; then
+        printf 'DHCP=yes\n'
+        return
+    fi
+    gateway="$(ask "  Gateway")"
+    dns="$(ask "  DNS server" "$gateway")"
+    printf 'Address=%s\n' "$address"
+    [ -z "$gateway" ] || printf 'Gateway=%s\n' "$gateway"
+    [ -z "$dns" ] || printf 'DNS=%s\n' "$dns"
+}
+
+ask_network() {
+    local network="$MOUNT/etc/systemd/network" kind ssid passphrase file
+    echo "Network:"
+    kind="$(choose "  Connect by" "Wired" "Wi-Fi")"
+    rm -f "$network"/80-wired.network "$network"/80-wifi.network
+    rm -f "$MOUNT"/var/lib/iwd/*.psk "$MOUNT"/var/lib/iwd/*.open
+
+    case "$kind" in
+        Wired)
+            printf '# vukery-os installer: wired.\n[Match]\nType=ether\n\n[Network]\n%s\n' \
+                "$(ask_addressing)" >"$network/80-wired.network"
+            systemctl --root "$MOUNT" disable iwd.service >/dev/null 2>&1 || true
+            ;;
+        Wi-Fi)
+            ssid="$(ask "  Network name (SSID)")"
+            read -r -s -p "  Password (Enter: none): " passphrase; echo
+            install -d -m 0700 "$MOUNT/var/lib/iwd"
+            if [ -n "$passphrase" ]; then
+                file="$MOUNT/var/lib/iwd/$(iwd_name "$ssid").psk"
+                printf '[Security]\nPassphrase=%s\n' "$passphrase" >"$file"
+            else
+                file="$MOUNT/var/lib/iwd/$(iwd_name "$ssid").open"
+                : >"$file"
+            fi
+            chmod 0600 "$file"
+            printf '# vukery-os installer: Wi-Fi (iwd joins it).\n[Match]\nType=wlan\n\n[Network]\n%s\n' \
+                "$(ask_addressing)" >"$network/80-wifi.network"
+            # a cable still works, plugged in
+            printf '# vukery-os installer: wired, as well.\n[Match]\nType=ether\n\n[Network]\nDHCP=yes\n' \
+                >"$network/80-wired.network"
+            systemctl --root "$MOUNT" enable iwd.service >/dev/null
+            ;;
+    esac
+}
+
+# the cards this computer has, one a line: ID  description (from the kernel: no ALSA needed)
+cards() {
+    sed -n 's/^ *[0-9]* \[\([^ ]*\) *\]: \(.*\)$/\1  \2/p' /proc/asound/cards 2>/dev/null
+}
+
+ask_sound() {
+    local found card
+    mapfile -t found < <(cards)
+    echo "Sound: which output plays the game?"
+    if [ "${#found[@]}" -eq 0 ]; then
+        echo "  (no sound card found: the first one, whatever it is)"
+        rm -f "$MOUNT/etc/asound.conf"
+        return
+    fi
+    card="$(choose "  Card" "${found[@]}" "Automatic (the first)")"
+    if [ "$card" = "Automatic (the first)" ]; then
+        rm -f "$MOUNT/etc/asound.conf"
+    else
+        card="${card%%  *}"
+        printf '# vukery-os installer: the card the game plays on.\ndefaults.pcm.card %s\ndefaults.ctl.card %s\n' \
+            "$card" "$card" >"$MOUNT/etc/asound.conf"
+    fi
+    # turned up and unmuted at the next boot (the game sets its own volume)
+    firstboot_set SOUND yes
+}
+
+ask_ssh_keys() {
+    local keys
+    keys="$(ask "  SSH keys, from (e.g. https://github.com/you.keys; Enter: none)")"
+    [ -z "$keys" ] || firstboot_set SSH_KEYS "$keys"
+}
+
+ask_game() {
+    local game branch
+    game="$(ask "  The game's git URL (Enter: none)")"
+    [ -n "$game" ] || return 0
+    branch="$(ask "  Its branch (Enter: the default)")"
+    firstboot_set GAME "$game"
+    firstboot_set BRANCH "$branch"
+}
+
+# ---- install
+
+install_disk() {
     local found choice
     mapfile -t found < <(disks)
     if [ "${#found[@]}" -eq 0 ]; then
-        echo "No disk to install to (8 GB at least, not this stick)." >&2
-        read -r -p "Press Enter to look again."
+        echo "No disk to install to (8 GB at least, not this stick)."
+        pause "Press Enter to look again."
         return 1
     fi
-
     echo "Install vukery-os on:"
-    local n
-    for n in "${!found[@]}"; do
-        printf '  %d) %s\n' "$((n + 1))" "${found[$n]}"
-    done
-    choice="$(ask "Disk" 1)"
-    [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#found[@]}" ] || return 1
-    disk="${found[$((choice - 1))]%% *}"
-
+    choice="$(choose "Disk" "${found[@]}")"
+    disk="${choice%% *}"
     printf '\n\e[1mEverything on %s will be erased.\e[0m\n' "$disk"
-    [ "$(ask "Type erase to go on")" = erase ]
-}
+    [ "$(ask "Type erase to go on")" = erase ] || return 1
 
-ask_machine() {
-    echo
-    hostname="$(ask "Machine name" vukery)"
-    [[ "$hostname" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "Letters, numbers and -."; return 1; }
-
-    echo "Your user, for SSH and the console (it can use sudo):"
-    admin="$(ask "  User name")"
-    [[ "$admin" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$admin" != vukery ] \
-        || { echo "Lowercase letters and numbers, and not vukery."; return 1; }
-    local again
-    read -r -s -p "  Password: " password; echo
-    read -r -s -p "  Again: " again; echo
-    [ -n "$password" ] && [ "$password" = "$again" ] || { echo "They don't match."; return 1; }
-
-    echo
-    echo "Optional (Enter to skip). The machine downloads these at its first boot:"
-    ssh_keys="$(ask "  SSH keys, from (e.g. https://github.com/you.keys)")"
-    game="$(ask "  The game's git URL")"
-    branch=""
-    if [ -n "$game" ]; then
-        branch="$(ask "  Its branch (Enter: the default)")"
-    fi
-}
-
-write_image() {
     printf '\nWriting vukery-os to %s…\n' "$disk"
     zstd -dc "$IMAGE" | dd of="$disk" bs=4M iflag=fullblock oflag=direct conv=fsync status=progress
     sync
     partx -u "$disk" 2>/dev/null || blockdev --rereadpt "$disk"
     udevadm settle
+    root="$(root_partition "$disk")"
+    [ -n "$root" ] || { echo "No root partition on $disk after writing it."; pause; return 1; }
+
+    mount_root
+    echo
+    ask_name
+    ask_admin
+    echo
+    ask_network
+    echo
+    ask_sound
+    echo
+    echo "Optional. The machine downloads these at its first boot:"
+    ask_ssh_keys
+    ask_game
+    unmount_root
+
+    printf '\n\e[1mvukery-os is installed.\e[0m Take the stick out, then press Enter to restart.\n'
+    printf 'At its first boot the machine sets itself up, so connect its network.\n'
+    pause ""
+    systemctl reboot
 }
 
-set_up() {
-    local root
-    root="$(lsblk -lnpo NAME,PARTTYPE "$disk" | awk -v type="$ROOT_TYPE" '$2 == type { print $1 }')"
-    [ -n "$root" ] || { echo "No root partition on $disk after writing it." >&2; return 1; }
+# ---- repair
 
-    mkdir -p "$MOUNT"
-    mount "$root" "$MOUNT"
-    printf '%s\n' "$hostname" >"$MOUNT/etc/hostname"
-    useradd --root "$MOUNT" --create-home --shell /bin/bash --groups sudo "$admin"
-    printf '%s:%s\n' "$admin" "$password" | chpasswd --root "$MOUNT"
-    install -d "$MOUNT/etc/vukery-os"
-    # read by vukery-os-firstboot (a shell file: each value quoted)
-    printf 'ADMIN=%q\nSSH_KEYS=%q\nGAME=%q\nBRANCH=%q\n' "$admin" "$ssh_keys" "$game" "$branch" \
-        >"$MOUNT/etc/vukery-os/firstboot.conf"
-    chmod 0600 "$MOUNT/etc/vukery-os/firstboot.conf"
-    umount "$MOUNT"
+repair() {
+    local found choice item admin
+    mapfile -t found < <(installed)
+    if [ "${#found[@]}" -eq 0 ]; then
+        echo "No disk has vukery-os on it."
+        pause
+        return 1
+    fi
+    echo "Repair:"
+    choice="$(choose "Machine" "${found[@]}")"
+    disk="${choice%% *}"
+    root="$(root_partition "$disk")"
+    mount_root
+    admin="$(cat "$MOUNT/etc/vukery-os/admin" 2>/dev/null || true)"
+
+    while true; do
+        banner repair
+        printf 'Machine: %s on %s\n\n' "$(cat "$MOUNT/etc/hostname")" "$disk"
+        item="$(choose "Change" \
+            "Network" "Sound" "Machine name" "Password (${admin:-?})" \
+            "SSH keys (at the next boot)" "Game (downloaded again at the next boot)" \
+            "Done: restart")"
+        echo
+        case "$item" in
+            Network) ask_network ;;
+            Sound) ask_sound ;;
+            "Machine name") ask_name ;;
+            Password*)
+                if [ -n "$admin" ]; then ask_password "$admin"; else echo "No user recorded."; pause; fi
+                ;;
+            "SSH keys"*) ask_ssh_keys ;;
+            Game*)
+                ask_game
+                firstboot_set REPLACE_GAME yes
+                echo "  The game there now is kept as /home/vukery/game.previous."
+                pause
+                ;;
+            Done*) break ;;
+        esac
+    done
+    unmount_root
+
+    printf '\nTake the stick out, then press Enter to restart.\n'
+    pause ""
+    systemctl reboot
 }
 
 main() {
     banner
-    [ -r "$IMAGE" ] || { echo "This stick has no vukery-os image in it." >&2; sleep 30; exit 1; }
-    pick_disk || exit 1
-    ask_machine || { sleep 2; exit 1; }
-    write_image
-    set_up
-
-    printf '\n\e[1mvukery-os is installed.\e[0m Take the stick out, then press Enter to restart.\n'
-    printf 'At its first boot the machine downloads the game, so plug in its network.\n'
-    read -r
-    systemctl reboot
+    [ -r "$IMAGE" ] || { echo "This stick has no vukery-os image in it."; sleep 30; exit 1; }
+    case "$(choose "Do" "Install vukery-os (erases a disk)" \
+        "Repair a machine (network, sound, password, SSH keys, game)" "Restart")" in
+        Install*) install_disk ;;
+        Repair*) repair ;;
+        Restart) systemctl reboot ;;
+    esac
 }
 
 main

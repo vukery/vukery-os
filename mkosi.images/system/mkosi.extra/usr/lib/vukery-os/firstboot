@@ -1,14 +1,16 @@
 #!/bin/bash
-# The first boot: add the admin's SSH keys (then keys only), download the game and its packages.
-# Its answers come from the installer; once it's all done, the file is kept as firstboot.done.
+# What the installer (or its repair) left for the next boot, in /etc/vukery-os/firstboot.conf: the
+# admin's SSH keys (then keys only), the sound turned up, and the game downloaded. Once it's all
+# done, the file is kept as firstboot.done.
 set -euo pipefail
 
 CONF=/etc/vukery-os/firstboot.conf
 GAME_DIR=/home/vukery/game
 
-ADMIN="" SSH_KEYS="" GAME="" BRANCH=""
+SSH_KEYS="" GAME="" BRANCH="" REPLACE_GAME="" SOUND=""
 # shellcheck source=/dev/null
 . "$CONF"
+ADMIN="$(cat /etc/vukery-os/admin 2>/dev/null || true)"
 
 as_game() { runuser -u vukery -- env HOME=/home/vukery "$@"; }
 
@@ -18,7 +20,8 @@ if [ -n "$SSH_KEYS" ] && [ -n "$ADMIN" ]; then
     echo "SSH keys, from $SSH_KEYS"
     home="$(getent passwd "$ADMIN" | cut -d: -f6)"
     install -d -m 0700 -o "$ADMIN" -g "$ADMIN" "$home/.ssh"
-    curl -fsSL "$SSH_KEYS" >>"$home/.ssh/authorized_keys"
+    keys="$(curl -fsSL "$SSH_KEYS")"
+    printf '%s\n' "$keys" >>"$home/.ssh/authorized_keys"
     chown "$ADMIN:$ADMIN" "$home/.ssh/authorized_keys"
     chmod 0600 "$home/.ssh/authorized_keys"
     if grep -qE '^(ssh-|ecdsa-|sk-)' "$home/.ssh/authorized_keys"; then
@@ -27,11 +30,26 @@ if [ -n "$SSH_KEYS" ] && [ -n "$ADMIN" ]; then
     fi
 fi
 
-if [ -n "$GAME" ] && [ ! -d "$GAME_DIR/.git" ]; then
-    echo "The game, from $GAME"
-    clone=(git clone -q)
-    [ -z "$BRANCH" ] || clone+=(--branch "$BRANCH")
-    as_game "${clone[@]}" "$GAME" "$GAME_DIR"
+if [ -n "$SOUND" ]; then
+    echo "Sound: up, and unmuted"
+    for control in Master PCM Speaker Headphone Front; do
+        amixer -q sset "$control" 100% unmute 2>/dev/null || true
+    done
+    alsactl store 2>/dev/null || true
+fi
+
+if [ -n "$GAME" ]; then
+    if [ -n "$REPLACE_GAME" ] && [ -d "$GAME_DIR" ]; then
+        echo "The game there now: kept as $GAME_DIR.previous"
+        rm -rf "$GAME_DIR.previous"
+        mv "$GAME_DIR" "$GAME_DIR.previous"
+    fi
+    if [ ! -d "$GAME_DIR/.git" ]; then
+        echo "The game, from $GAME"
+        clone=(git clone -q)
+        [ -z "$BRANCH" ] || clone+=(--branch "$BRANCH")
+        as_game "${clone[@]}" "$GAME" "$GAME_DIR"
+    fi
 fi
 if [ -d "$GAME_DIR" ]; then
     echo "Its packages"

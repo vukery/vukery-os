@@ -19,14 +19,32 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
    Imager, or `xz -dc vukery-os-*.img.xz | sudo dd of=/dev/sdX bs=4M`.
 3. In the PC's firmware settings: boot in UEFI mode, with Secure Boot off.
 4. Boot from the stick. It asks for:
+   - Install or Repair (below);
    - the disk to install to (8 GB or more), and asks you to confirm before
      wiping it;
    - a name for the machine;
    - your user name and password;
+   - the network: wired or Wi-Fi, automatic or a fixed address;
+   - the sound card the game plays on;
    - optionally, where your SSH keys are, and the game's git URL.
 5. Take the stick out and restart. The first boot, with the network plugged
    in, downloads your keys and the game. From then on, the game starts at
    every boot.
+
+## Changing it later: Repair
+
+Boot the stick again and choose **Repair**. It erases nothing. You can change
+the machine's:
+
+- network;
+- sound card;
+- name;
+- your password;
+- SSH keys;
+- game: the one there now is kept as `game.previous`.
+
+Changes that need the network happen at the next boot. Over SSH, `iwctl`
+(Wi-Fi) and `networkctl` work as on any Debian.
 
 ## What's on it
 

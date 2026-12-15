@@ -20,5 +20,7 @@ systemctl enable \
     vukery-os-ssh-keys.service vukery-os-firstboot.service vukery.service
 # the game owns the first console; the others still have a login prompt (Ctrl+Alt+F2)
 systemctl disable getty@tty1.service
+# Wi-Fi only where the installer set it up (it enables iwd then)
+systemctl disable iwd.service 2>/dev/null || true
 # updates happen when you choose (sudo apt upgrade), never mid-game
 systemctl disable apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
