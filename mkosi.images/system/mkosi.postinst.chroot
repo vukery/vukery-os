@@ -16,7 +16,7 @@ runuser -u vukery -- env HOME=/home/vukery /usr/local/bin/uv python install 3.15
 rm -f /etc/ssh/ssh_host_*
 
 systemctl enable \
-    systemd-networkd systemd-resolved systemd-timesyncd ssh \
+    systemd-networkd systemd-resolved systemd-timesyncd ssh avahi-daemon \
     vukery-os-ssh-keys.service vukery-os-firstboot.service vukery.service
 # the game owns the first console; the others still have a login prompt (Ctrl+Alt+F2)
 systemctl disable getty@tty1.service

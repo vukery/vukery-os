@@ -119,14 +119,35 @@ firstboot_set() {
 
 # ---- the questions, each written into the mounted machine
 
+# a machine name from its game: the pyproject's name if it's copied in, else the git URL's last part
+game_name() {
+    local name="" pyproject="$MOUNT$GAME_DIR/pyproject.toml" url
+    if [ -f "$pyproject" ]; then
+        name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$pyproject" | head -n 1)"
+    fi
+    if [ -z "$name" ] && [ -f "$MOUNT/etc/vukery-os/firstboot.conf" ]; then
+        url="$(sed -n 's/^GAME=//p' "$MOUNT/etc/vukery-os/firstboot.conf")"
+        name="$(basename "${url%.git}")"
+    fi
+    printf '%s' "$name" | tr 'A-Z_ .' 'a-z---' | tr -cd 'a-z0-9-' | sed 's/^-*//' | cut -c1-63
+}
+
+# the machine's name on the network (name.local, by avahi): every machine on one network needs its own
 ask_name() {
-    local name
-    name="$(ask "Machine name" "$(cat "$MOUNT/etc/hostname" 2>/dev/null || echo vukery)")"
-    until [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; do
-        echo "Lowercase letters, numbers and -."
-        name="$(ask "Machine name" vukery)"
+    local name current suggested
+    current="$(cat "$MOUNT/etc/hostname" 2>/dev/null || true)"
+    suggested="$(game_name)"
+    [ "$current" = vukery ] || [ -z "$current" ] || suggested="$current"
+    echo "The machine's name: it's name.local on the network, so each machine needs its own."
+    name="$(ask "  Machine name" "$suggested")"
+    until [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] && [ "$name" != vukery ]; do
+        echo "  Lowercase letters, numbers and -, and not just vukery."
+        name="$(ask "  Machine name" "$suggested")"
     done
     printf '%s\n' "$name" >"$MOUNT/etc/hostname"
+    # the name resolves on the machine itself (sudo asks for it)
+    sed -i '/^127\.0\.1\.1[[:space:]]/d' "$MOUNT/etc/hosts" 2>/dev/null || true
+    printf '127.0.1.1\t%s\n' "$name" >>"$MOUNT/etc/hosts"
 }
 
 ask_password() {
@@ -179,7 +200,7 @@ ask_addressing() {
 
 # what reaches the network: off in repair turns all of it off (masked), and choosing one back on
 NETWORK_UNITS=(systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service
-    iwd.service ssh.service ssh.socket)
+    iwd.service ssh.service ssh.socket avahi-daemon.service avahi-daemon.socket)
 
 network_state() {
     if [ -L "$MOUNT/etc/systemd/system/systemd-networkd.service" ]; then
@@ -385,7 +406,11 @@ install_disk() {
 
     mount_root
     echo
+    echo "The game:"
+    ask_game "$disk"
+    echo
     ask_name
+    echo
     ask_admin
     echo
     ask_network
@@ -394,9 +419,6 @@ install_disk() {
     echo
     echo "Optional. The machine downloads SSH keys at its first boot:"
     ask_ssh_keys
-    echo
-    echo "The game:"
-    ask_game "$disk"
     unmount_root
 
     printf '\n\e[1mvukery-os is installed.\e[0m Take the stick out, then press Enter to restart.\n'

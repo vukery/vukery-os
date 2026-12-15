@@ -26,7 +26,8 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
    - Install or Repair (below);
    - the disk to install to (8 GB or more), and asks you to confirm before
      wiping it;
-   - a name for the machine;
+   - a name for the machine, suggested from the game (`grand-prix`): it's
+     `<name>.local` on the network, so each machine needs its own;
    - your user name and password;
    - the network: wired or Wi-Fi, automatic or a fixed address;
    - the sound card the game plays on;
@@ -63,6 +64,7 @@ Packages come without anything they only recommend:
 - **sound:** ALSA, played through OpenAL, with no sound server;
 - **video and sound decoding:** the `ffmpeg` command;
 - **the game:** `git`, and `uv` with Python 3.15 already installed;
+- **finding it:** avahi, so the machine answers as `<name>.local` (`ssh you@grand-prix.local`);
 - **access:** SSH (keys only, once yours are in), and `sudo` for your user;
 - **the network:** wired, by DHCP (systemd-networkd).
 
