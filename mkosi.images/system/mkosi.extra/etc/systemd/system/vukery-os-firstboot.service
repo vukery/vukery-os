@@ -1,0 +1,22 @@
+# The first boot: your SSH keys and the game, as the installer was told. Shown on the first
+# console, before the game starts.
+[Unit]
+Description=vukery-os first boot: SSH keys and the game
+Wants=network-online.target
+After=network-online.target
+Before=vukery.service
+ConditionPathExists=/etc/vukery-os/firstboot.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/vukery-os/firstboot
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+# no network yet: try again
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

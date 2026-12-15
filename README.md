@@ -1,63 +1,73 @@
 # vukery-os
 
-A bare Linux system for pinball machines that run
-[vukery](https://github.com/vukery/vukery). It's Debian with only what a game
-needs, and X goes straight into the game's display. There's no desktop, no
-display manager and no window manager.
+A USB installer for pinball machines that run
+[vukery](https://github.com/vukery/vukery): download the image, flash it to a
+stick, boot the cabinet PC from it, and a few minutes later the machine boots
+straight into its game.
 
-Flash it, add a game, turn it on.
+vukery-os is Debian with only what a game needs. There's no desktop, no
+display manager and no window manager: X goes straight into the game.
 
-**Status: just started. Nothing here works yet.** Its docs will be on
-[vukery.com](https://vukery.com), with the rest of vukery's.
+**Status: just started. The image hasn't been booted on a machine yet.** Its
+docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
 
-## Why
+## Installing a machine
 
-A cabinet doesn't need a desktop. Without one:
+1. Download `vukery-os-<version>.img.xz` from the
+   [releases](https://github.com/vukery/vukery-os/releases).
+2. Flash it to a USB stick (2 GB or more) with balenaEtcher, Raspberry Pi
+   Imager, or `xz -dc vukery-os-*.img.xz | sudo dd of=/dev/sdX bs=4M`.
+3. In the PC's firmware settings: boot in UEFI mode, with Secure Boot off.
+4. Boot from the stick. It asks for:
+   - the disk to install to (8 GB or more), and asks you to confirm before
+     wiping it;
+   - a name for the machine;
+   - your user name and password;
+   - optionally, where your SSH keys are, and the game's git URL.
+5. Take the stick out and restart. The first boot, with the network plugged
+   in, downloads your keys and the game. From then on, the game starts at
+   every boot.
 
-- nothing can blank the screen, lock it, ask for a password, pop up a
-  notification or offer an update in the middle of a game;
-- boot is faster, and less runs in the background to cause stalls;
-- every machine is built the same way, from the same image, with nothing set
-  up by hand.
+## What's on it
 
-## Shape
+Packages come without anything they only recommend:
 
-- **Base:** minimal Debian (stable), with only Xorg, the GPU drivers, FFmpeg,
-  the audio stack, uv, git, SSH and the network added.
-- **Boot:** a systemd service runs `xinit`, with `vuk us` as the only X client,
-  on a VT, as the machine's user. When the game exits, X exits and systemd
-  restarts both. There's no auto-login.
-- **X:** no screen blanking or DPMS, no cursor, and each display placed with
-  `xrandr` before the game starts. vukery runs one media controller window
-  per display.
-- **Splash:** from power-on, the screen shows vukery's logo (`vuk` and a
-  blinking cursor) over "brace for vukery…", the same screen the game shows
-  while it loads, so nothing changes when the game takes over. No boot text.
-- **Off:** whatever a cabinet never uses (Bluetooth, printing, ModemManager,
-  avahi, and updates while a game runs).
+- **X, with no desktop or window manager:** Xorg (with its built-in
+  `modesetting` driver), `xinit`, `xrandr`, Mesa for OpenGL, and firmware for
+  AMD and Intel GPUs and Realtek network cards;
+- **sound:** ALSA, played through OpenAL, with no sound server;
+- **video and sound decoding:** the `ffmpeg` command;
+- **the game:** `git`, and `uv` with Python 3.15 already installed;
+- **access:** SSH (keys only, once yours are in), and `sudo` for your user;
+- **the network:** wired, by DHCP (systemd-networkd).
 
-## Steps
+The game runs as the `vukery` user, which has no password and no sudo:
 
-Each step is useful without the next:
+- **Starting:** `vukery.service` logs it in on the first console and starts
+  X with `uv run vuk us` as its only program.
+- **The screen:** no blanking, no power saving and no mouse cursor.
+- **Restarts:** when the game stops, both start again.
+- **Several displays:** copy `/usr/lib/vukery-os/screens.example` to
+  `/etc/vukery-os/screens`. It's a script of `xrandr` lines that places each
+  monitor before the game starts.
 
-1. **An install script** that turns a fresh minimal Debian into a vukery
-   machine.
-2. **An image** built from that script, so a machine is never set up by hand
-   (x86 cabinet PCs first, probably with `mkosi`, built in CI).
-3. **Other computers** later, such as a Raspberry Pi.
+## Building the image
 
-Still to settle: how a game gets onto the machine, Wi-Fi and SSH keys at the
-first boot (there's never a default password), updates, and which GPU drivers
-to include.
+On Linux, with [mkosi](https://github.com/systemd/mkosi) (v25):
 
-## Logo
+```sh
+mkdir -p mkosi.output
+mkosi --force build     # mkosi.output/vukery-os-installer.raw
+```
 
-`assets/favicon.svg` (and a 512 px `favicon.png`) is the `v_` from vukery's
-logo. vukery's loading screen draws the full logo with JetBrains Mono Bold.
+It builds two images:
 
-## Platforms
+- `mkosi.images/system`: the system the installer writes to the disk;
+- the installer itself (`mkosi.conf` at the top), which carries the system
+  image.
 
-Linux only, on x86-64 cabinet PCs first.
+CI (`.github/workflows/image.yml`) builds both on every push. A `vX.Y.Z` tag
+publishes the image as a release.
 
 ## License
 

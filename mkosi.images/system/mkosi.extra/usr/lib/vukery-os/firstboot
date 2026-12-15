@@ -1,0 +1,44 @@
+#!/bin/bash
+# The first boot: add the admin's SSH keys (then keys only), download the game and its packages.
+# Its answers come from the installer; once it's all done, the file is kept as firstboot.done.
+set -euo pipefail
+
+CONF=/etc/vukery-os/firstboot.conf
+GAME_DIR=/home/vukery/game
+
+ADMIN="" SSH_KEYS="" GAME="" BRANCH=""
+# shellcheck source=/dev/null
+. "$CONF"
+
+as_game() { runuser -u vukery -- env HOME=/home/vukery "$@"; }
+
+printf '\n    \e[1mvuk\e[0m\e[1;92m_\e[0m   setting up this machine\n\n'
+
+if [ -n "$SSH_KEYS" ] && [ -n "$ADMIN" ]; then
+    echo "SSH keys, from $SSH_KEYS"
+    home="$(getent passwd "$ADMIN" | cut -d: -f6)"
+    install -d -m 0700 -o "$ADMIN" -g "$ADMIN" "$home/.ssh"
+    curl -fsSL "$SSH_KEYS" >>"$home/.ssh/authorized_keys"
+    chown "$ADMIN:$ADMIN" "$home/.ssh/authorized_keys"
+    chmod 0600 "$home/.ssh/authorized_keys"
+    if grep -qE '^(ssh-|ecdsa-|sk-)' "$home/.ssh/authorized_keys"; then
+        install -m 0644 /usr/lib/vukery-os/sshd.conf /etc/ssh/sshd_config.d/vukery-os.conf
+        systemctl reload ssh
+    fi
+fi
+
+if [ -n "$GAME" ] && [ ! -d "$GAME_DIR/.git" ]; then
+    echo "The game, from $GAME"
+    clone=(git clone -q)
+    [ -z "$BRANCH" ] || clone+=(--branch "$BRANCH")
+    as_game "${clone[@]}" "$GAME" "$GAME_DIR"
+fi
+if [ -d "$GAME_DIR" ]; then
+    echo "Its packages"
+    as_game /usr/local/bin/uv sync -q --directory "$GAME_DIR"
+fi
+
+mv "$CONF" /etc/vukery-os/firstboot.done
+echo "Done: starting the game."
+# the game may have been skipped while this waited for the network
+systemctl --no-block start vukery.service

@@ -1,0 +1,6 @@
+#!/bin/sh
+# The installer carries the system image (built first, as its dependency), still compressed.
+set -eu
+
+install -d "$BUILDROOT/usr/share/vukery-os"
+cp "$SRCDIR/mkosi.output/vukery-os.raw.zst" "$BUILDROOT/usr/share/vukery-os/vukery-os.raw.zst"

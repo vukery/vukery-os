@@ -1,0 +1,12 @@
+#!/bin/sh
+# X's only client: place the screens, then run the game. When the game exits, X exits with it,
+# and systemd starts both again.
+set -eu
+
+# each display's monitor where the game expects it (xrandr): there's no window manager to do it
+if [ -x /etc/vukery-os/screens ]; then
+    /etc/vukery-os/screens
+fi
+
+cd /home/vukery/game
+exec uv run vuk us

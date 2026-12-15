@@ -1,0 +1,130 @@
+#!/bin/bash
+# The vukery-os USB installer: pick a disk, write vukery-os to it, set up its first user. Runs on
+# the first console as the stick boots. Offline: the game comes down at the disk's first boot.
+set -euo pipefail
+
+IMAGE=/usr/share/vukery-os/vukery-os.raw.zst
+ROOT_TYPE=4f68bce3-e8cd-4db1-96e7-fbcaf984b709        # GPT: Linux root (x86-64)
+SMALLEST=$((8 * 1024 * 1024 * 1024))                   # 8 GiB
+MOUNT=/mnt/vukery-os
+
+banner() {
+    clear
+    printf '\n\n    \e[1mvuk\e[0m\e[1;92m_\e[0m   vukery-os installer\n\n'
+}
+
+ask() {
+    local question="$1" default="${2:-}" answer
+    if [ -n "$default" ]; then
+        read -r -p "$question [$default]: " answer
+        printf '%s' "${answer:-$default}"
+    else
+        read -r -p "$question: " answer
+        printf '%s' "$answer"
+    fi
+}
+
+# the disk the stick is: never offered
+boot_disk() {
+    lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -n 1
+}
+
+# internal disks big enough for vukery-os, one a line: NAME SIZE MODEL
+disks() {
+    local boot name type size model
+    boot="$(boot_disk)"
+    while read -r name type size model; do
+        [ "$type" = disk ] || continue
+        [ "$(basename "$name")" != "$boot" ] || continue
+        [ "$size" -ge "$SMALLEST" ] || continue
+        printf '%s %s %s\n' "$name" "$((size / 1000000000))GB" "${model:-}"
+    done < <(lsblk -dbnpo NAME,TYPE,SIZE,MODEL -e 1,7,11)
+}
+
+pick_disk() {
+    local found choice
+    mapfile -t found < <(disks)
+    if [ "${#found[@]}" -eq 0 ]; then
+        echo "No disk to install to (8 GB at least, not this stick)." >&2
+        read -r -p "Press Enter to look again."
+        return 1
+    fi
+
+    echo "Install vukery-os on:"
+    local n
+    for n in "${!found[@]}"; do
+        printf '  %d) %s\n' "$((n + 1))" "${found[$n]}"
+    done
+    choice="$(ask "Disk" 1)"
+    [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#found[@]}" ] || return 1
+    disk="${found[$((choice - 1))]%% *}"
+
+    printf '\n\e[1mEverything on %s will be erased.\e[0m\n' "$disk"
+    [ "$(ask "Type erase to go on")" = erase ]
+}
+
+ask_machine() {
+    echo
+    hostname="$(ask "Machine name" vukery)"
+    [[ "$hostname" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "Letters, numbers and -."; return 1; }
+
+    echo "Your user, for SSH and the console (it can use sudo):"
+    admin="$(ask "  User name")"
+    [[ "$admin" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$admin" != vukery ] \
+        || { echo "Lowercase letters and numbers, and not vukery."; return 1; }
+    local again
+    read -r -s -p "  Password: " password; echo
+    read -r -s -p "  Again: " again; echo
+    [ -n "$password" ] && [ "$password" = "$again" ] || { echo "They don't match."; return 1; }
+
+    echo
+    echo "Optional (Enter to skip). The machine downloads these at its first boot:"
+    ssh_keys="$(ask "  SSH keys, from (e.g. https://github.com/you.keys)")"
+    game="$(ask "  The game's git URL")"
+    branch=""
+    if [ -n "$game" ]; then
+        branch="$(ask "  Its branch (Enter: the default)")"
+    fi
+}
+
+write_image() {
+    printf '\nWriting vukery-os to %s…\n' "$disk"
+    zstd -dc "$IMAGE" | dd of="$disk" bs=4M iflag=fullblock oflag=direct conv=fsync status=progress
+    sync
+    partx -u "$disk" 2>/dev/null || blockdev --rereadpt "$disk"
+    udevadm settle
+}
+
+set_up() {
+    local root
+    root="$(lsblk -lnpo NAME,PARTTYPE "$disk" | awk -v type="$ROOT_TYPE" '$2 == type { print $1 }')"
+    [ -n "$root" ] || { echo "No root partition on $disk after writing it." >&2; return 1; }
+
+    mkdir -p "$MOUNT"
+    mount "$root" "$MOUNT"
+    printf '%s\n' "$hostname" >"$MOUNT/etc/hostname"
+    useradd --root "$MOUNT" --create-home --shell /bin/bash --groups sudo "$admin"
+    printf '%s:%s\n' "$admin" "$password" | chpasswd --root "$MOUNT"
+    install -d "$MOUNT/etc/vukery-os"
+    # read by vukery-os-firstboot (a shell file: each value quoted)
+    printf 'ADMIN=%q\nSSH_KEYS=%q\nGAME=%q\nBRANCH=%q\n' "$admin" "$ssh_keys" "$game" "$branch" \
+        >"$MOUNT/etc/vukery-os/firstboot.conf"
+    chmod 0600 "$MOUNT/etc/vukery-os/firstboot.conf"
+    umount "$MOUNT"
+}
+
+main() {
+    banner
+    [ -r "$IMAGE" ] || { echo "This stick has no vukery-os image in it." >&2; sleep 30; exit 1; }
+    pick_disk || exit 1
+    ask_machine || { sleep 2; exit 1; }
+    write_image
+    set_up
+
+    printf '\n\e[1mvukery-os is installed.\e[0m Take the stick out, then press Enter to restart.\n'
+    printf 'At its first boot the machine downloads the game, so plug in its network.\n'
+    read -r
+    systemctl reboot
+}
+
+main

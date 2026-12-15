@@ -1,0 +1,6 @@
+#!/bin/sh
+# The installer owns the first console: no login prompt there.
+set -eu
+
+systemctl disable getty@tty1.service
+systemctl enable vukery-os-installer.service

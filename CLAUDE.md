@@ -1,8 +1,14 @@
 # vukery-os: notes for agents
 
-vukery-os is a bare Debian system for pinball machines that run vukery
-(`../vukery`): no desktop, and X goes straight into `vuk us`. README.md says
-what it is and the steps.
+vukery-os is a USB installer image for pinball machines that run vukery
+(`../vukery`): a bare Debian with no desktop, where X goes straight into `vuk us`.
+It's built with mkosi: `mkosi.images/system` is the OS written to the disk, and
+the top-level `mkosi.conf` is the installer that carries it. README.md says how
+it's used and built.
+
+**It only builds on Linux.** This Mac can't build it, so CI does
+(`.github/workflows/image.yml`). Say plainly what was built and booted, and what
+was only written.
 
 **User docs live in vukery's `docs/`** (`../vukery`, published to vukery.com), not
 here: how to install, flash and set up vukery-os is a page there, built with vukery's
@@ -26,7 +32,14 @@ think one is wrong, say so instead of working around it.
 - **X with no window manager**, never a desktop, display manager or
   compositor (decision 001).
 - **Never a default password.** Access is set up at the first boot.
-- **Lean:** a package or service goes in only when a game needs it.
+- **Super light (user):** only what the production machine needs, plus SSH.
+  A package goes in only when a game needs it, never with what it recommends
+  (`WithRecommends=no`).
+- **One image for every machine:** nothing machine-specific in it (no SSH host
+  keys or machine-id). Each machine's own setup happens in the installer or at
+  its first boot.
+- **No install scripts for users** (user's call): you download the image, flash
+  it and boot.
 - vukery's rules still hold for anything that touches it: environments
   (`VUK_ENV`), coil safety, and every command reading "vuk ___". The `vuk on`
   side of the bare setup belongs in vukery (`vukery/service.py`), not here.

@@ -1,0 +1,24 @@
+#!/bin/bash
+# Inside the system image, after its packages: the game's user, uv, Python, and what starts.
+set -euo pipefail
+
+# the game runs as vukery: no password, no sudo, no shell
+useradd --create-home --shell /usr/sbin/nologin \
+    --groups dialout,audio,video,render,input vukery
+passwd --lock vukery
+
+# uv, and the Python games use (so the first boot only downloads the game)
+curl -LsSf https://astral.sh/uv/install.sh |
+    env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+runuser -u vukery -- env HOME=/home/vukery /usr/local/bin/uv python install 3.15
+
+# every machine makes its own SSH host keys, at its first boot
+rm -f /etc/ssh/ssh_host_*
+
+systemctl enable \
+    systemd-networkd systemd-resolved systemd-timesyncd ssh \
+    vukery-os-ssh-keys.service vukery-os-firstboot.service vukery.service
+# the game owns the first console; the others still have a login prompt (Ctrl+Alt+F2)
+systemctl disable getty@tty1.service
+# updates happen when you choose (sudo apt upgrade), never mid-game
+systemctl disable apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true

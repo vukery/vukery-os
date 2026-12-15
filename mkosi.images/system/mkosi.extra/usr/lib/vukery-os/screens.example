@@ -1,0 +1,6 @@
+#!/bin/sh
+# Place each display's monitor before the game starts: copy to /etc/vukery-os/screens and make
+# it executable. `DISPLAY=:0 xrandr` (over SSH, while the game runs) lists the outputs.
+# For example, a 1920x1080 backbox screen with a 1280x390 speaker panel display under it:
+xrandr --output HDMI-1 --mode 1920x1080 --pos 0x0 --primary \
+       --output HDMI-2 --mode 1280x390 --pos 0x1080

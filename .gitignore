@@ -4,3 +4,6 @@ notes/
 *.iso
 mkosi.output/
 mkosi.cache/
+*.xz
+*.zst
+mkosi.tools/

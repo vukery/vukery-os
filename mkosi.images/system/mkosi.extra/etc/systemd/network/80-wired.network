@@ -1,0 +1,6 @@
+# Wired network, by DHCP.
+[Match]
+Type=ether
+
+[Network]
+DHCP=yes
