@@ -13,7 +13,11 @@ passwd --lock vukery
 # uv, and the Python games use (so the first boot only downloads the game)
 curl -LsSf https://astral.sh/uv/install.sh |
     env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
-runuser -u vukery -- env HOME=/home/vukery /usr/local/bin/uv python install 3.15
+# installed by root into a shared folder (switching users doesn't work while the image is built);
+# /etc/environment and the game's services point uv there
+UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python /usr/local/bin/uv python install 3.15
+chmod -R a+rX /usr/local/share/uv
+echo "UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python" >>/etc/environment
 
 # every machine makes its own SSH host keys, at its first boot
 rm -f /etc/ssh/ssh_host_*

@@ -13,7 +13,10 @@ SSH_KEYS="" GAME="" BRANCH="" REPLACE_GAME="" SOUND=""
 . "$CONF"
 ADMIN="$(cat /etc/vukery-os/admin 2>/dev/null || true)"
 
-as_game() { runuser -u vukery -- env HOME=/home/vukery "$@"; }
+as_game() {
+    runuser -u vukery -- env HOME=/home/vukery \
+        UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python "$@"
+}
 
 # vukery's colors on the console, as in the installer: ink, cream and the cursor's lime
 printf '\e]P0101014\e]P76b6b75\e]P8a9a69f\e]P23e8a12\e]PAb6f35c\e]PFf4f1ea\e[0;97;40m\e[2J\e[H'

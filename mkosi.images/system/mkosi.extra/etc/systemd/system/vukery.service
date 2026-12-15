@@ -10,6 +10,7 @@ ConditionPathIsDirectory=/home/vukery/game/config
 User=vukery
 WorkingDirectory=/home/vukery/game
 Environment=VUK_ENV=production
+Environment=UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 # a login session on tty1 (logind's), so Xorg runs without root and gets the GPU and input
 PAMName=login
