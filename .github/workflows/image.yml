@@ -14,6 +14,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash -o pipefail -e {0}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,7 +29,14 @@ jobs:
       - name: Build
         run: |
           mkdir -p mkosi.output
-          mkosi --force build
+          mkosi --force build 2>&1 | tee build.log
+
+      # the end of the build's output, where anyone can read it (logs need a sign-in)
+      - name: Show why the build failed
+        if: failure()
+        run: |
+          tail -n 80 build.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > tail.txt
+          echo "::error title=mkosi build::$(cat tail.txt)"
 
       - name: Compress
         run: |
