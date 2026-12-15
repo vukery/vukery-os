@@ -18,6 +18,7 @@ LOOK=/mnt/vukery-os-look                               # other drives, looked th
 GAME_DIR=/home/vukery/game
 COPY_HOME=/run/vukery-os/copy          # the copy login's home: what's copied over SSH lands here
 COPY_HOST=vukery-installer.local       # this stick, on the network (resolved's mDNS)
+SPLASH=/usr/share/plymouth/themes/vukery/vukery.script   # the boot splash: its rotation line
 
 IWD=net.connman.iwd                    # iwd, on D-Bus: the stick's own Wi-Fi
 
@@ -526,6 +527,10 @@ ask_rotation() {
     esac
     install -d "$MOUNT/etc/vukery-os"
     printf '%s\n' "$way" >"$MOUNT/etc/vukery-os/rotation"
+    # the boot splash turns the same way
+    if [ -e "$MOUNT$SPLASH" ]; then
+        sed -i "s/^rotation = .*/rotation = \"$way\";/" "$MOUNT$SPLASH"
+    fi
 }
 
 # a card's first playback device: 0 on most, 3 on an HDMI-only one

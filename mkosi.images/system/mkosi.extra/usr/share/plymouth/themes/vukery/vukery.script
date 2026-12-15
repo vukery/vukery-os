@@ -1,0 +1,113 @@
+# vukery's loading screen, from power-on until the game draws the same one: "vuk", a blinking
+# lime cursor on its baseline, and the words under it, on black. Placed as vukery's media
+# controller places them (vukery/mc/app.py, waiting_layout). The pictures come from
+# tools/splash.py, which prints the sizes below.
+
+# which way the screen is mounted: the installer and Repair set this line (xrandr's names)
+rotation = "normal";
+
+LOGO_SIZE = 480;     # the font size the logo was drawn at, in pixels
+LOGO_WIDTH = 864;
+LOGO_HEIGHT = 634;
+LOGO_ASCENT = 490;   # from the picture's top to its baseline
+WORDS_SIZE = 160;
+WORDS_WIDTH = 1482;
+WORDS_HEIGHT = 187;
+BLINK_FRAMES = 55;   # 1.1 seconds at 50 frames a second, on for the first half
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+screen_width = Window.GetWidth();
+screen_height = Window.GetHeight();
+
+# the layout is worked out upright: turned left or right, the screen's sides swap
+if (rotation == "left" || rotation == "right") {
+    width = screen_height;
+    height = screen_width;
+} else {
+    width = screen_width;
+    height = screen_height;
+}
+
+# (a function sees the script's own variables through global.)
+# a picture placed at x, y (its top left) in the upright layout, size w by h, turned and put
+# where it lands on the screen
+fun place(name, x, y, w, h) {
+    if (global.rotation == "inverted") {
+        screen_x = global.width - x - w;
+        screen_y = global.height - y - h;
+        screen_w = w;
+        screen_h = h;
+    } else if (global.rotation == "left") {
+        screen_x = y;
+        screen_y = global.width - x - w;
+        screen_w = h;
+        screen_h = w;
+    } else if (global.rotation == "right") {
+        screen_x = global.height - y - h;
+        screen_y = x;
+        screen_w = h;
+        screen_h = w;
+    } else {
+        screen_x = x;
+        screen_y = y;
+        screen_w = w;
+        screen_h = h;
+    }
+
+    picture = Image(name).Scale(Math.Int(screen_w + 0.5), Math.Int(screen_h + 0.5));
+    sprite = Sprite(picture);
+    sprite.SetX(Math.Int(screen_x + 0.5));
+    sprite.SetY(Math.Int(screen_y + 0.5));
+    return sprite;
+}
+
+logo_size = Math.Min(height * 0.18, width * 0.16);
+logo_scale = logo_size / LOGO_SIZE;
+logo_width = LOGO_WIDTH * logo_scale;
+gap = logo_size * 0.1;
+cursor_width = logo_size * 0.56;
+cursor_height = logo_size * 0.13;
+center_x = width / 2;
+baseline = height / 2;
+logo_x = center_x - (logo_width + gap + cursor_width) / 2;
+
+words_size = Math.Max(height * 0.05, 10);
+words_scale = words_size / WORDS_SIZE;
+words_width = WORDS_WIDTH * words_scale;
+
+logo = place(
+    "logo-" + rotation + ".png",
+    logo_x,
+    baseline - LOGO_ASCENT * logo_scale,
+    logo_width,
+    LOGO_HEIGHT * logo_scale
+);
+cursor = place(
+    "cursor.png",
+    logo_x + logo_width + gap,
+    baseline - cursor_height,
+    cursor_width,
+    cursor_height
+);
+words = place(
+    "words-" + rotation + ".png",
+    center_x - words_width / 2,
+    baseline + height * 0.08,
+    words_width,
+    WORDS_HEIGHT * words_scale
+);
+
+frame = 0;
+
+fun refresh() {
+    if (global.frame % global.BLINK_FRAMES < global.BLINK_FRAMES / 2) {
+        global.cursor.SetOpacity(1);
+    } else {
+        global.cursor.SetOpacity(0);
+    }
+    global.frame++;
+}
+
+Plymouth.SetRefreshFunction(refresh);

@@ -3,6 +3,7 @@
 [Unit]
 Description=vukery: the game, full screen
 After=systemd-user-sessions.service vukery-os-firstboot.service sound.target
+After=plymouth-start.service
 Conflicts=getty@tty1.service
 ConditionPathIsDirectory=/home/vukery/game/config
 
@@ -20,8 +21,13 @@ StandardOutput=journal
 StandardError=journal
 UtmpIdentifier=tty1
 UtmpMode=user
-# no blanking or power saving (-s 0 -dpms), no mouse cursor, no network listener
-ExecStart=/usr/bin/xinit /usr/lib/vukery-os/session -- /usr/bin/Xorg :0 vt1 -keeptty -nolisten tcp -nocursor -s 0 -dpms
+# the boot splash lets go of the screen, leaving its picture up (as root: +; it's gone after
+# the first start: -)
+ExecStartPre=-+/usr/bin/plymouth quit --retain-splash
+# no blanking or power saving (-s 0 -dpms), no mouse cursor, no network listener, and the
+# splash's picture kept until the game draws (-background none)
+ExecStart=/usr/bin/xinit /usr/lib/vukery-os/session -- \
+    /usr/bin/Xorg :0 vt1 -keeptty -nolisten tcp -nocursor -background none -s 0 -dpms
 # when the game ends, X ends: start both again
 Restart=always
 RestartSec=3
