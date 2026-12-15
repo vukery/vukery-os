@@ -40,7 +40,7 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
      downloaded at the first boot (`https://github.com/you.keys`);
    - **pairing,** if anything above needs the network: the stick joins it and
      shows a code. On a computer on the same network, in the game's folder
-     (vukery 0.0.95 or later):
+     (vukery 0.0.96 or later):
 
      ```sh
      vuk in 4821-7730-a3f9
