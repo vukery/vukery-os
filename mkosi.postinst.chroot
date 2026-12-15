@@ -6,6 +6,11 @@ systemctl disable getty@tty1.service
 systemctl enable vukery-os-installer.service
 # no time zone or keyboard questions at boot: the installer is the only one asking
 systemctl mask systemd-firstboot.service
+# no TPM measurements: they fail at boot without a TPM, and nothing here uses them
+systemctl mask systemd-pcrlock-firmware-code.service systemd-pcrlock-firmware-config.service \
+    systemd-pcrlock-make-policy.service systemd-pcrlock-machine-id.service \
+    systemd-pcrlock-file-system.service systemd-pcrlock-secureboot-authority.service \
+    systemd-pcrlock-secureboot-policy.service
 
 # offline until the copy screen: it starts the network, then SSH (with host keys made then)
 systemctl disable systemd-networkd.service systemd-networkd.socket systemd-resolved.service \
