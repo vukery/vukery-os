@@ -516,6 +516,18 @@ ask_rotation() {
     printf '%s\n' "$way" >"$MOUNT/etc/vukery-os/rotation"
 }
 
+# a card's first playback device: 0 on most, 3 on an HDMI-only one
+first_device() {
+    local pcm
+    for pcm in /proc/asound/"$1"/pcm*p; do
+        [ -e "$pcm" ] || continue
+        pcm="${pcm##*/pcm}"
+        printf '%s\n' "${pcm%p}"
+        return
+    done
+    echo 0
+}
+
 ask_sound() {
     local found card
     mapfile -t found < <(cards)
@@ -530,9 +542,19 @@ ask_sound() {
         rm -f "$MOUNT/etc/asound.conf"
     else
         card="${card%%  *}"
-        printf '# vukery-os installer: the card the game plays on.\n' >"$MOUNT/etc/asound.conf"
-        printf 'defaults.pcm.card %s\ndefaults.ctl.card %s\n' \
-            "$card" "$card" >>"$MOUNT/etc/asound.conf"
+        # by the card's name, which stays put when USB cards come and go (defaults.pcm.card only
+        # takes a number); dmix lets several programs play at once
+        cat >"$MOUNT/etc/asound.conf" <<EOF
+# vukery-os installer: the card the game plays on.
+pcm.!default {
+    type plug
+    slave.pcm "dmix:CARD=$card,DEV=$(first_device "$card")"
+}
+ctl.!default {
+    type hw
+    card $card
+}
+EOF
     fi
     # turned up and unmuted at the next boot (the game sets its own volume)
     firstboot_set SOUND yes
