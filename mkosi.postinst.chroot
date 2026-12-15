@@ -4,6 +4,8 @@ set -eu
 
 systemctl disable getty@tty1.service
 systemctl enable vukery-os-installer.service
+# no time zone or keyboard questions at boot: the installer is the only one asking
+systemctl mask systemd-firstboot.service
 
 # offline until the copy screen: it starts the network, then SSH (with host keys made then)
 systemctl disable systemd-networkd.service systemd-networkd.socket systemd-resolved.service \
