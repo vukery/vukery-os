@@ -5,7 +5,8 @@
 # - Repair: change an installed machine's network, sound, name, password, SSH keys or game,
 #   without erasing anything.
 #
-# Offline: what needs the network (SSH keys, the game) happens at the machine's next boot
+# Once its network is set, the stick joins it to take a game and SSH keys copied over SSH (scp).
+# What the machine downloads itself (a game from git, keys from a URL) happens at its next boot
 # (vukery-os-firstboot, from /etc/vukery-os/firstboot.conf).
 set -euo pipefail
 
@@ -15,8 +16,12 @@ SMALLEST=$((8 * 1024 * 1024 * 1024))                   # 8 GiB
 MOUNT=/mnt/vukery-os
 LOOK=/mnt/vukery-os-look                               # other drives, looked through for a game
 GAME_DIR=/home/vukery/game
+COPY_HOME=/run/vukery-os/copy          # the copy login's home: what's copied over SSH lands here
+COPY_HOST=vukery-installer.local       # this stick, on the network (resolved's mDNS)
 
 disk="" root=""
+# what the copy screen asks for: the game, SSH keys, the machine's deploy key (for that git URL)
+want_game_copy="" want_keys_copy="" want_deploy_key=""
 
 # vukery's colors on the console (as on vukery.com): ink, gray, cream and the cursor's lime
 theme() {
@@ -349,9 +354,17 @@ ask_sound() {
 }
 
 ask_ssh_keys() {
-    local keys
-    keys="$(ask "  SSH keys, from (e.g. https://github.com/you.keys; Enter: none)")"
-    [ -z "$keys" ] || firstboot_set SSH_KEYS "$keys"
+    local how keys
+    echo "SSH keys, to log in as vukery without its password (then SSH takes keys only):"
+    how="$(choose "  Keys" "Copy them over the network" \
+        "Download them at the first boot (like https://github.com/you.keys)" "None")"
+    case "$how" in
+        Copy*) want_keys_copy=yes ;;
+        Download*)
+            keys="$(ask "  From")"
+            [ -z "$keys" ] || firstboot_set SSH_KEYS "$keys"
+            ;;
+    esac
 }
 
 # a game's folder: its config/ and pyproject.toml
@@ -382,21 +395,27 @@ games() {
 
 # copy a game from a drive into the machine (its old one kept as game.previous)
 copy_game() {
-    local part="$1" path="$2" uid gid options=ro git_config
+    local part="$1" path="$2" options=ro
     mkdir -p "$LOOK/copy"
     # FAT and exFAT keep no modes: files as 644, not all executable
     case "$(lsblk -no FSTYPE "$part")" in
         vfat | exfat) options=ro,fmask=0133,dmask=0022 ;;
     esac
     mount -o "$options" "$part" "$LOOK/copy"
+    copy_game_dir "$LOOK/copy$path" "$path"
+    umount "$LOOK/copy"
+}
+
+# a game's folder (from a drive, or copied over the network) as the machine's game
+copy_game_dir() {
+    local from="$1" label="$2" uid gid git_config
     if [ -d "$MOUNT$GAME_DIR" ]; then
         rm -rf "$MOUNT$GAME_DIR.previous"
         mv "$MOUNT$GAME_DIR" "$MOUNT$GAME_DIR.previous"
         echo "  The game there before is kept as $GAME_DIR.previous."
     fi
-    printf '  Copying the game from %s…\n' "$path"
-    cp -r "$LOOK/copy$path" "$MOUNT$GAME_DIR"
-    umount "$LOOK/copy"
+    printf '  Copying the game from %s…\n' "$label"
+    cp -r "$from" "$MOUNT$GAME_DIR"
     # FAT keeps no owners or modes: the game's user owns it, files read and written as usual
     uid="$(awk -F: '$1 == "vukery" { print $3 }' "$MOUNT/etc/passwd")"
     gid="$(awk -F: '$1 == "vukery" { print $4 }' "$MOUNT/etc/passwd")"
@@ -438,42 +457,162 @@ machine_key() {
     fi
 }
 
-# show the machine's key, and where it goes, until it's added
-show_machine_key() {
+# where the machine's key goes on the game's git host, and the key itself
+deploy_key_help() {
     local url="$1"
-    machine_key
-    echo
-    echo "  Add this machine's key to the game's repository, read only:"
     case "$url" in
-        *github.com*) echo "  GitHub: the repo's Settings > Deploy keys > Add deploy key" ;;
-        *gitlab.com*) echo "  GitLab: the project's Settings > Repository > Deploy keys" ;;
-        *bitbucket.org*) echo "  Bitbucket: the repo's Repository settings > Access keys" ;;
-        *) echo "  (the git host's deploy keys, or your account's SSH keys)" ;;
+        *github.com*) echo "  On GitHub: the repo's Settings > Deploy keys > Add deploy key" ;;
+        *gitlab.com*) echo "  On GitLab: the project's Settings > Repository > Deploy keys" ;;
+        *bitbucket.org*) echo "  On Bitbucket: Repository settings > Access keys" ;;
+        *) echo "  On the git host: its deploy keys (or your account's SSH keys)" ;;
     esac
-    echo
+    echo "  (read only). It's this one:"
     printf '  \e[1;92m%s\e[0;97m\n' "$(cat "$MOUNT/home/vukery/.ssh/id_ed25519.pub")"
+}
+
+# this stick on the machine's network, set up the way the machine's is (wired or Wi-Fi)
+network_up() {
+    local file
+    compgen -G "$MOUNT/etc/systemd/network/80-*.network" >/dev/null || return 1
+    install -d /run/systemd/network /var/lib/iwd
+    # iwd keeps Wi-Fi passwords in /var/lib/iwd: here that's in memory, never on the stick
+    mountpoint -q /var/lib/iwd || mount -t tmpfs -o mode=0700 tmpfs /var/lib/iwd
+    cp "$MOUNT"/etc/systemd/network/80-*.network /run/systemd/network/
+    for file in "$MOUNT"/var/lib/iwd/*.psk "$MOUNT"/var/lib/iwd/*.open; do
+        [ ! -e "$file" ] || cp "$file" /var/lib/iwd/
+    done
+    if compgen -G "/var/lib/iwd/*" >/dev/null; then
+        systemctl start iwd.service
+    fi
+    systemctl start systemd-networkd.service systemd-resolved.service
+    networkctl reload
+    echo "  Connecting…"
+    /usr/lib/systemd/systemd-networkd-wait-online --any --ipv4 --timeout=45 >/dev/null 2>&1
+}
+
+# this stick's IPv4 address, for when its .local name isn't found
+address() {
+    ip -4 -o addr show scope global | awk '{ split($4, a, "/"); print a[1]; exit }'
+}
+
+# SSH keys copied in: vukery's, and then passwords are off for SSH
+take_keys() {
+    local ssh="$MOUNT/home/vukery/.ssh" owner
+    owner="$(awk -F: '$1 == "vukery" { print $3 ":" $4 }' "$MOUNT/etc/passwd")"
+    install -d -m 0700 "$ssh"
+    if [ -d "$COPY_HOME/keys" ]; then
+        cat "$COPY_HOME"/keys/*.pub >>"$ssh/authorized_keys" 2>/dev/null || true
+    else
+        cat "$COPY_HOME/keys" >>"$ssh/authorized_keys"
+    fi
+    chown -R "$owner" "$ssh"
+    chmod 0600 "$ssh/authorized_keys"
+    if grep -qE '^(ssh-|ecdsa-|sk-)' "$ssh/authorized_keys"; then
+        install -m 0644 "$MOUNT/usr/lib/vukery-os/sshd.conf" \
+            "$MOUNT/etc/ssh/sshd_config.d/vukery-os.conf"
+        echo "  SSH keys in: log in with them (passwords are off for SSH)."
+    else
+        echo "  No SSH keys in what came."
+    fi
+}
+
+# what was asked for, over the network: this stick opens a login, install, with a password shown
+# here, and says what to copy (scp) from a computer on the same network; then it closes it
+network_copy() {
+    local password here step=0
+    [ -n "$want_game_copy$want_keys_copy$want_deploy_key" ] || return 0
+    [ -z "$want_deploy_key" ] || machine_key
     echo
-    pause
+    if ! network_up; then
+        echo "  This stick can't reach the network, so nothing can be copied over it."
+        if [ -n "$want_deploy_key" ]; then
+            echo
+            echo "  The machine's key, to add for the game's git repo:"
+            deploy_key_help "$want_deploy_key"
+        fi
+        want_game_copy="" want_keys_copy="" want_deploy_key=""
+        pause
+        return 0
+    fi
+
+    password="$(printf '%04d-%04d' $((SRANDOM % 10000)) $((SRANDOM % 10000)))"
+    id install >/dev/null 2>&1 || useradd --home-dir "$COPY_HOME" --shell /bin/sh install
+    rm -rf "$COPY_HOME"
+    install -d -o install -g install "$COPY_HOME"
+    printf 'install:%s\n' "$password" | chpasswd
+    if [ -n "$want_deploy_key" ]; then
+        install -o install -m 0644 "$MOUNT/home/vukery/.ssh/id_ed25519.pub" \
+            "$COPY_HOME/deploy-key.pub"
+    fi
+    ssh-keygen -A >/dev/null
+    systemctl start ssh.service
+    here="$(address)"
+
+    banner "installer: copy"
+    printf 'From a computer on the same network, password \e[1;92m%s\e[0;97m:\n\n' "$password"
+    if [ -n "$want_game_copy" ]; then
+        step=$((step + 1))
+        echo "$step. The game (its folder, with config/ in it):"
+        echo "     scp -r ./your-game install@$COPY_HOST:game"
+        echo
+    fi
+    if [ -n "$want_keys_copy" ]; then
+        step=$((step + 1))
+        echo "$step. Your SSH key, to log in as vukery:"
+        echo "     scp ~/.ssh/id_ed25519.pub install@$COPY_HOST:keys"
+        echo
+    fi
+    if [ -n "$want_deploy_key" ]; then
+        step=$((step + 1))
+        echo "$step. The machine's key, a deploy key for the game's repo ($want_deploy_key):"
+        echo "     scp install@$COPY_HOST:deploy-key.pub ."
+        deploy_key_help "$want_deploy_key"
+        echo
+    fi
+    printf '\e[0;90mIf %s isn'"'"'t found, use %s instead.\e[0;97m\n\n' "$COPY_HOST" "$here"
+    pause "Press Enter once it's done."
+    systemctl stop ssh.service ssh.socket 2>/dev/null || true
+    passwd -q -l install
+    echo
+
+    if [ -n "$want_game_copy" ]; then
+        if [ -d "$COPY_HOME/game/config" ]; then
+            copy_game_dir "$COPY_HOME/game" "the network"
+        else
+            echo "  No game came (a folder with config/ in it, copied as game)."
+        fi
+    fi
+    if [ -n "$want_keys_copy" ]; then
+        if [ -e "$COPY_HOME/keys" ]; then
+            take_keys
+        else
+            echo "  No SSH keys came."
+        fi
+    fi
+    rm -rf "$COPY_HOME"
+    want_game_copy="" want_keys_copy="" want_deploy_key=""
 }
 
 ask_game() {
     local found choice game branch https
     mapfile -t found < <(games "${1:-}")
-    if [ "${#found[@]}" -gt 0 ]; then
-        echo "  Found a game:"
-        choice="$(choose "  Install" "${found[@]/$'\t'/ }" "No: download one with git instead" \
-            "No game")"
-        case "$choice" in
-            "No game") return 0 ;;
-            "No:"*) ;;
-            *)
-                copy_game "${choice%% *}" "${choice#* }"
-                return 0
-                ;;
-        esac
-    fi
+    [ "${#found[@]}" -eq 0 ] || echo "  Found a game on a drive."
+    choice="$(choose "  The game" "${found[@]/$'\t'/ }" "Download it with git" \
+        "Copy it over the network" "No game")"
+    case "$choice" in
+        "No game") return 0 ;;
+        "Copy it"*)
+            want_game_copy=yes
+            return 0
+            ;;
+        Download*) ;;
+        *)
+            copy_game "${choice%% *}" "${choice#* }"
+            return 0
+            ;;
+    esac
 
-    game="$(ask "  The game's git URL, SSH best (git@github.com:you/game.git; Enter: none)")"
+    game="$(ask "  Its git URL, SSH best (git@github.com:you/game.git)")"
     [ -n "$game" ] || return 0
     https=""
     if [ "$(ssh_url "$game")" != "$game" ]; then
@@ -482,7 +621,7 @@ ask_game() {
         echo "  Over SSH: $game"
     fi
     case "$game" in
-        git@* | ssh://*) show_machine_key "$game" ;;
+        git@* | ssh://*) want_deploy_key="$game" ;;
     esac
     branch="$(ask "  Its branch (Enter: the default)")"
     firstboot_set GAME "$game"
@@ -519,23 +658,24 @@ install_disk() {
 
     mount_root
     echo
-    echo "The game:"
-    ask_game "$disk"
-    echo
-    ask_name
-    echo
     ask_password
     echo
     ask_network
+    echo
+    echo "The game:"
+    ask_game "$disk"
+    echo
+    ask_ssh_keys
+    network_copy
+    echo
+    # suggested from the game, now that it's here
+    ask_name
     echo
     ask_timezone
     echo
     ask_rotation
     echo
     ask_sound
-    echo
-    echo "Optional. The machine downloads SSH keys at its first boot:"
-    ask_ssh_keys
     unmount_root
 
     printf '\n\e[1mvukery-os is installed.\e[0m Take the stick out, then press Enter to restart.\n'
@@ -567,7 +707,7 @@ repair() {
         item="$(choose "Change" \
             "Network" "Time zone" "Screen rotation" "Sound" "Machine name" \
             "Password (vukery)" \
-            "SSH keys (at the next boot)" "Game (from a drive, or git)" \
+            "SSH keys" "Game (from a drive, git or the network)" \
             "Done: restart")"
         echo
         case "$item" in
@@ -577,9 +717,13 @@ repair() {
             Sound) ask_sound ;;
             "Machine name") ask_name ;;
             Password*) ask_password ;;
-            "SSH keys"*) ask_ssh_keys ;;
+            "SSH keys"*)
+                ask_ssh_keys
+                network_copy
+                ;;
             Game*)
                 ask_game "$disk"
+                network_copy
                 pause
                 ;;
             Done*) break ;;
