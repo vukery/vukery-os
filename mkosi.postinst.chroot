@@ -16,3 +16,10 @@ systemctl mask systemd-pcrlock-firmware-code.service systemd-pcrlock-firmware-co
 systemctl disable systemd-networkd.service systemd-networkd.socket systemd-resolved.service \
     iwd.service ssh.service ssh.socket 2>/dev/null || true
 rm -f /etc/ssh/ssh_host_*
+
+# TPM measurements: cabinets have no use for them, and with no TPM they fail on the screen at boot
+for unit in /usr/lib/systemd/system/systemd-pcrlock*.service; do
+    if [ -e "$unit" ]; then
+        systemctl mask "${unit##*/}"
+    fi
+done

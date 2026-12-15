@@ -41,3 +41,10 @@ systemctl mask systemd-pcrlock-firmware-code.service systemd-pcrlock-firmware-co
 systemctl disable iwd.service 2>/dev/null || true
 # updates happen when you choose (sudo apt upgrade), never mid-game
 systemctl disable apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
+
+# TPM measurements: cabinets have no use for them, and with no TPM they fail on the screen at boot
+for unit in /usr/lib/systemd/system/systemd-pcrlock*.service; do
+    if [ -e "$unit" ]; then
+        systemctl mask "${unit##*/}"
+    fi
+done
