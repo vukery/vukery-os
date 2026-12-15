@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: systemd/mkosi@v25.3
+      - uses: systemd/mkosi@v27.1
 
       # mkosi builds in user namespaces, which Ubuntu's AppArmor holds back by default
       - name: Allow user namespaces

@@ -3,6 +3,14 @@
 # and systemd starts both again.
 set -eu
 
+# every monitor turned the way the installer was told it's mounted (/etc/vukery-os/rotation)
+rotation="$(cat /etc/vukery-os/rotation 2>/dev/null || echo normal)"
+if [ "$rotation" != normal ]; then
+    for output in $(xrandr --query | awk '$2 == "connected" { print $1 }'); do
+        xrandr --output "$output" --rotate "$rotation"
+    done
+fi
+
 # each display's monitor where the game expects it (xrandr): there's no window manager to do it
 if [ -x /etc/vukery-os/screens ]; then
     /etc/vukery-os/screens

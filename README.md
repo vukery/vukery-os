@@ -30,6 +30,8 @@ docs will be on [vukery.com](https://vukery.com), with the rest of vukery's.
      `<name>.local` on the network, so each machine needs its own;
    - your user name and password;
    - the network: wired or Wi-Fi, automatic or a fixed address;
+   - the time zone;
+   - which way up the screen is mounted (Grand Prix's is upside down);
    - the sound card the game plays on;
    - optionally, where your SSH keys are;
    - the game: the one it found on a drive, or its git URL.
@@ -44,6 +46,8 @@ the machine's:
 
 - network, including **no network**: once the game is set up, nothing can
   reach the machine, SSH included, until Repair turns the network back on;
+- time zone;
+- screen rotation;
 - sound card;
 - name;
 - your password;
@@ -81,7 +85,7 @@ The game runs as the `vukery` user, which has no password and no sudo:
 
 ## Building the image
 
-On Linux, with [mkosi](https://github.com/systemd/mkosi) (v25):
+On Linux, with [mkosi](https://github.com/systemd/mkosi) (v27):
 
 ```sh
 mkdir -p mkosi.output

@@ -273,6 +273,39 @@ cards() {
     sed -n 's/^ *[0-9]* \[\([^ ]*\) *\]: \(.*\)$/\1  \2/p' /proc/asound/cards 2>/dev/null
 }
 
+# the machine's time zone (the game's clock: audits, high scores, logs)
+ask_timezone() {
+    local zone current
+    current="$(cat "$MOUNT/etc/timezone" 2>/dev/null || echo UTC)"
+    echo "Time zone (now: $current):"
+    zone="$(choose "  Zone" "America/New_York" "America/Chicago" "America/Denver" \
+        "America/Los_Angeles" "Europe/London" "Europe/Berlin" "UTC" "Another (type it)")"
+    if [ "$zone" = "Another (type it)" ]; then
+        zone="$(ask "  Zone, like Australia/Sydney" "$current")"
+        until [ -f "$MOUNT/usr/share/zoneinfo/$zone" ]; do
+            echo "  No such zone. Like Europe/Paris or America/Phoenix."
+            zone="$(ask "  Zone" "$current")"
+        done
+    fi
+    ln -sf "/usr/share/zoneinfo/$zone" "$MOUNT/etc/localtime"
+    printf '%s\n' "$zone" >"$MOUNT/etc/timezone"
+}
+
+# which way up the monitors are (xrandr's normal, inverted, left, right): the session turns them
+ask_rotation() {
+    local way
+    echo "The screen: which way up is it mounted?"
+    way="$(choose "  Screen" "Normal" "Upside down" "Rotated left" "Rotated right")"
+    case "$way" in
+        Normal) way=normal ;;
+        "Upside down") way=inverted ;;
+        "Rotated left") way=left ;;
+        "Rotated right") way=right ;;
+    esac
+    install -d "$MOUNT/etc/vukery-os"
+    printf '%s\n' "$way" >"$MOUNT/etc/vukery-os/rotation"
+}
+
 ask_sound() {
     local found card
     mapfile -t found < <(cards)
@@ -421,6 +454,10 @@ install_disk() {
     echo
     ask_network
     echo
+    ask_timezone
+    echo
+    ask_rotation
+    echo
     ask_sound
     echo
     echo "Optional. The machine downloads SSH keys at its first boot:"
@@ -455,12 +492,15 @@ repair() {
         printf 'Machine: %s on %s, network: %s\n\n' \
             "$(cat "$MOUNT/etc/hostname")" "$disk" "$(network_state)"
         item="$(choose "Change" \
-            "Network" "Sound" "Machine name" "Password (${admin:-?})" \
+            "Network" "Time zone" "Screen rotation" "Sound" "Machine name" \
+            "Password (${admin:-?})" \
             "SSH keys (at the next boot)" "Game (from a drive, or git)" \
             "Done: restart")"
         echo
         case "$item" in
             Network) ask_network repair ;;
+            "Time zone") ask_timezone ;;
+            "Screen rotation") ask_rotation ;;
             Sound) ask_sound ;;
             "Machine name") ask_name ;;
             Password*)
