@@ -1,6 +1,16 @@
 #!/bin/sh
-# The installer carries the system image (built first, as its dependency), still compressed.
+# The installer carries the system (built first, as its dependency): its root partition, which the
+# installer writes to a slot as it is (already compressed: erofs), its UKI, and its version.
 set -eu
 
-install -d "$BUILDROOT/usr/share/vukery-os"
-cp "$SRCDIR/mkosi.output/vukery-os.raw.zst" "$BUILDROOT/usr/share/vukery-os/vukery-os.raw.zst"
+stick="$BUILDROOT/usr/share/vukery-os"
+install -d "$stick"
+# the system's own files: vukery-os.* or vukery-os_<version>.* (the installer's are vukery-os-*)
+for file in "$SRCDIR"/mkosi.output/vukery-os[._]*; do
+    case "$file" in
+        *.root-*.raw) cp "$file" "$stick/root.raw" ;;
+        *.efi) cp "$file" "$stick/vukery-os.efi" ;;
+    esac
+done
+[ -f "$stick/root.raw" ] && [ -f "$stick/vukery-os.efi" ]
+printf '%s\n' "${IMAGE_VERSION:-unknown}" >"$stick/version"

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=vukery
+Description=vukery's loading screen: vuk, a blinking cursor, and the words under it
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/vukery
+ScriptFile=/usr/share/plymouth/themes/vukery/vukery.script

@@ -1,0 +1,11 @@
+#!/bin/sh
+# The version being built, from git (v0.0.4 is 0.0.4; between tags, 0.0.4-3-gabcdef0), and the
+# kernel command line that boots its slot (git-ignored). CI runs it before mkosi, and passes the
+# version as --image-version.
+set -eu
+
+version="$(git describe --tags --always | sed 's/^v//')"
+install -d mkosi.images/system/mkosi.conf.d
+printf '[Content]\nKernelCommandLine=root=PARTLABEL=vukery-os_%s\n' "$version" \
+    >mkosi.images/system/mkosi.conf.d/50-root.conf
+printf '%s\n' "$version"

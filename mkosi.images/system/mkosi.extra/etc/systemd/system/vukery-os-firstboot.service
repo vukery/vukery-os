@@ -9,6 +9,8 @@ ConditionPathExists=/etc/vukery-os/firstboot.conf
 
 [Service]
 Type=oneshot
+# the splash gives way, so its progress can be read
+ExecStartPre=-/usr/bin/plymouth quit
 ExecStart=/usr/lib/vukery-os/firstboot
 StandardOutput=tty
 StandardError=tty

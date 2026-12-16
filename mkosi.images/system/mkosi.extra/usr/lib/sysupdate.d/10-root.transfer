@@ -1,0 +1,19 @@
+# An update, part 1: the new system, written to the slot that isn't running (the empty one, or
+# the older version's). Its label is set last, so a power cut midway leaves it "_empty".
+[Transfer]
+ProtectVersion=%A
+# releases aren't signed: the files are checked against SHA256SUMS, fetched over HTTPS
+Verify=no
+
+[Source]
+Type=url-file
+Path=https://github.com/vukery/vukery-os/releases/latest/download/
+MatchPattern=vukery-os_@v.root.raw.xz
+
+[Target]
+Type=partition
+Path=auto
+MatchPartitionType=root
+MatchPattern=vukery-os_@v
+ReadOnly=yes
+InstancesMax=2

@@ -1,0 +1,77 @@
+#!/bin/bash
+# vukery-os on the machine:
+#
+#   vukery-os            which version runs, what's in the other slot, what the next boot runs
+#   vukery-os update     download the newest release into the other slot (the next power-on
+#                        runs it; the one running now stays, to go back to)
+#
+# The system is read-only, in one of two slots. An update never touches the running one, and is
+# only booted once all of it is written, so a power cut at any point leaves the machine as it was.
+set -euo pipefail
+
+SYSUPDATE=/usr/lib/systemd/systemd-sysupdate
+ROOT_TYPE=4f68bce3-e8cd-4db1-96e7-fbcaf984b709        # GPT: Linux root (x86-64)
+UKIS=/efi/EFI/Linux
+
+running() {
+    # shellcheck source=/dev/null
+    (. /etc/os-release && echo "${IMAGE_VERSION:-unknown}")
+}
+
+disk() {
+    lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -n 1
+}
+
+# the versions in the slots, oldest first ("_empty" for a slot with none yet)
+slots() {
+    lsblk -lnpo PARTTYPE,PARTLABEL "/dev/$(disk)" |
+        awk -v type="$ROOT_TYPE" '$1 == type { sub(/^vukery-os_/, "", $2); print $2 }' |
+        sort -V
+}
+
+# what the boot menu starts next: the newest version whose tries aren't used up (+0)
+next_boot() {
+    find "$UKIS" -maxdepth 1 -name 'vukery-os_*.efi' -printf '%f\n' 2>/dev/null |
+        grep -v -- '+0-' | sed -e 's/^vukery-os_//' -e 's/\.efi$//' -e 's/+.*$//' |
+        sort -V | tail -n 1
+}
+
+status() {
+    local slot
+    echo "vukery-os $(running)"
+    for slot in $(slots); do
+        case "$slot" in
+            "$(running)") echo "  slot: $slot (running)" ;;
+            _empty) echo "  slot: empty" ;;
+            *) echo "  slot: $slot" ;;
+        esac
+    done
+    echo "  next boot: $(next_boot)"
+}
+
+update() {
+    local before after
+    if [ "$(id -u)" -ne 0 ]; then
+        exec sudo "$0" update
+    fi
+    before="$(next_boot)"
+    echo "Looking for a newer vukery-os than $(running)…"
+    "$SYSUPDATE" update
+    after="$(next_boot)"
+    if [ "$after" = "$before" ]; then
+        echo "Nothing newer: $(running) is the latest."
+    else
+        echo
+        echo "vukery-os $after is ready. The next power-on runs it (or now: sudo reboot)."
+        echo "If it can't boot, the machine goes back to $(running) by itself."
+    fi
+}
+
+case "${1:-}" in
+    "" | version | status) status ;;
+    update) update ;;
+    *)
+        echo "vukery-os: unknown command: $1 (try: vukery-os, vukery-os update)" >&2
+        exit 2
+        ;;
+esac

@@ -1,4 +1,6 @@
-# Builds the USB image on every push. A tag (vX.Y.Z) also publishes it as a release download.
+# Builds the USB image on every push, and boots the system it carries in a VM to check it. A tag
+# (vX.Y.Z) also publishes a release: the USB image, and the system's root partition and UKI, which
+# machines update from (vukery-os update reads SHA256SUMS from the latest release).
 name: image
 
 on:
@@ -19,6 +21,9 @@ jobs:
         shell: bash -o pipefail -e {0}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # the tags, for the version (tools/version)
+          fetch-depth: 0
 
       - uses: systemd/mkosi@v27.1
 
@@ -26,10 +31,16 @@ jobs:
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
+      - name: Version
+        id: version
+        run: echo "version=$(tools/version)" >> "$GITHUB_OUTPUT"
+
       - name: Build
         run: |
           mkdir -p mkosi.output
-          mkosi --force build 2>&1 | tee build.log
+          mkosi --image-version="${{ steps.version.outputs.version }}" --force build 2>&1 |
+            tee build.log
+          ls -la mkosi.output
 
       # the end of the build's output, where anyone can read it (logs need a sign-in)
       - name: Show why the build failed
@@ -38,12 +49,58 @@ jobs:
           tail -n 80 build.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > tail.txt
           echo "::error title=mkosi build::$(cat tail.txt)"
 
+      # the system's whole disk (ESP, its slot, a state partition) in a VM: it runs
+      # /usr/lib/vukery-os/check and powers off
+      - name: Boot check
+        id: boot
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 ovmf >/dev/null
+          disk="$(ls mkosi.output/vukery-os*.raw | grep -v -e installer -e '\.root-' | head -n 1)"
+          echo "Booting $disk"
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+          kvm=()
+          [ -e /dev/kvm ] && kvm=(-enable-kvm -cpu host)
+          extra="console=ttyS0 plymouth.enable=0 systemd.show_status=yes"
+          extra+=" systemd.run=/usr/lib/vukery-os/check"
+          extra+=" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff"
+          sudo timeout 900 qemu-system-x86_64 "${kvm[@]}" -machine q35 -m 2048 -smp 2 \
+            -nographic -no-reboot \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            -drive if=pflash,format=raw,file=vars.fd \
+            -drive "file=$disk,format=raw,if=virtio" \
+            -smbios "type=11,value=io.systemd.stub.kernel-cmdline-extra=$extra" \
+            </dev/null 2>&1 | tee boot.log || true
+          grep -a "vukery-os check:" boot.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' \
+            > checks.txt || true
+          echo "::notice title=boot check::$(cat checks.txt)"
+          grep -aq "vukery-os check: PASSED" boot.log
+
+      - name: Show the end of the boot
+        if: failure() && steps.boot.outcome == 'failure'
+        run: |
+          tail -n 120 boot.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > tail.txt
+          echo "::error title=boot::$(cat tail.txt)"
+
       - name: Compress
         run: |
-          version="$(git describe --tags --always)"
-          xz -T0 -6 -c mkosi.output/vukery-os-installer.raw > "vukery-os-$version.img.xz"
-          sha256sum "vukery-os-$version.img.xz" > "vukery-os-$version.img.xz.sha256"
+          version="${{ steps.version.outputs.version }}"
+          installer="$(ls mkosi.output/vukery-os-installer*.raw | head -n 1)"
+          xz -T0 -6 -c "$installer" > "vukery-os-v$version.img.xz"
+          sha256sum "vukery-os-v$version.img.xz" > "vukery-os-v$version.img.xz.sha256"
           ls -lh vukery-os-*
+
+      # what machines update from: the system's root partition and UKI, and their checksums
+      - name: Update files
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          root="$(ls mkosi.output/vukery-os*.root-*.raw | grep -v installer | head -n 1)"
+          uki="$(ls mkosi.output/vukery-os*.efi | grep -v installer | head -n 1)"
+          xz -T0 -6 -c "$root" > "vukery-os_$version.root.raw.xz"
+          cp "$uki" "vukery-os_$version.efi"
+          sha256sum "vukery-os_$version.root.raw.xz" "vukery-os_$version.efi" > SHA256SUMS
+          ls -lh vukery-os_* SHA256SUMS
 
       - uses: actions/upload-artifact@v4
         with:
@@ -55,4 +112,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" vukery-os-* --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" vukery-os-* vukery-os_* SHA256SUMS \
+            --title "$GITHUB_REF_NAME" --generate-notes
