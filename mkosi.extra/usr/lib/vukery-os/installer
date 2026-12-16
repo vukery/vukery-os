@@ -927,7 +927,7 @@ take_keys() {
 # what was asked for, over the network: this stick opens a login, install, with a password shown
 # here, and says what to copy (scp) from a computer on the same network; then it closes it
 network_copy() {
-    local password here code
+    local password here code sends
     [ -n "$want_game_copy$want_keys_copy$want_deploy_key" ] || return 0
     [ -z "$want_deploy_key" ] || machine_key
     echo
@@ -982,7 +982,11 @@ network_copy() {
     printf '      \e[1;92mvuk in %s\e[0;97m\n' "$code"
     echo
     printf '\e[0;90m  If %s isn'"'"'t found:  vuk in %s %s\n' "$COPY_HOST" "$code" "$here"
-    echo "  It sends:${want_game_copy:+ the game}${want_keys_copy:+ your SSH keys}" \
+    sends="${want_game_copy:+the game}"
+    if [ -n "$want_keys_copy" ]; then
+        sends="${sends:+$sends and }your SSH keys"
+    fi
+    echo "  It sends: ${sends:-nothing}" \
         "${want_deploy_key:+(and shows the deploy key of this machine)}"
     printf '  No vukery on that computer? Press Enter to go on without it.\e[0;97m\n'
     # until vuk in says it's done, or Enter
