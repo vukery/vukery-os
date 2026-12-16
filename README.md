@@ -28,8 +28,10 @@ and other machines haven't tried it yet. Its user docs are with vukery's, in
 4. In the PC's firmware settings: boot in UEFI mode, with Secure Boot off.
 5. Boot from the stick. It asks for:
    - Install or Repair (below);
-   - the disk to install to (8 GB or more), and asks you to type `erase`
-     before wiping it;
+   - the disk to install to (16 GB or more), and asks you to type `erase`
+     before wiping it. If it already has vukery-os with a game, it offers to
+     keep the game's data (audits, settings, high scores): it goes back into
+     the game at the first boot, once the game is in place;
    - a new password for `vukery` (Enter keeps `pinball`);
    - the network: wired or Wi-Fi, automatic or a fixed address;
    - the game: the one it found on a drive, one to download with git, or one
@@ -79,10 +81,43 @@ the machine's:
 - the `vukery` password;
 - SSH keys, copied over the network or downloaded at the next boot;
 - game, from a drive (put it in the stick's `game` folder), by git, or copied
-  over the network: the one there now is kept as `game.previous`.
+  over the network: the one there now is kept as `game.previous`;
+- system: **Update vukery-os** to the stick's version, with no network (see
+  Updating).
 
 Changes that need the network happen at the next boot. Over SSH, `iwctl`
 (Wi-Fi) and `networkctl` work as on any Debian.
+
+## Updating
+
+The system is read-only, in one of two slots on the disk. An update goes into
+the other one:
+
+```sh
+vukery-os                 # the version running, both slots, what boots next
+sudo vukery-os update     # download the latest release into the other slot
+```
+
+The next power-on runs the new version; the old one stays in its slot. It's
+safe to switch off at any point: the new version only becomes what boots once
+all of it is written. If it can't get through a boot in three tries, the
+machine goes back to the old one by itself.
+
+From a stick instead (no network): flash the new release, boot it, and pick
+Repair, then **Update vukery-os**.
+
+There's no `apt install` on a machine: what's in the system comes with a
+release.
+
+## What's on the disk
+
+- **The ESP:** the boot menu (systemd-boot, hidden: hold Space to see it), and
+  each version's UKI (kernel, initrd and command line), which names its slot;
+- **two system slots** of 4 GB, read-only (erofs), each labeled with its
+  version (`vukery-os_0.0.4`), or `_empty`;
+- **the state partition,** the rest of the disk: what the machine writes.
+  It's layered over the system's `/etc`, `/var`, `/home` (the game is in
+  `/home/vukery/game`) and `/root`, so the system itself never changes.
 
 ## What's on it
 
@@ -105,8 +140,10 @@ Packages come without anything they only recommend:
 
 **Switching it off at the wall is fine.** Machines are, every day:
 
-- the disk is checked and repaired at every boot (`fsck.repair=yes`), with
-  no one there to answer;
+- the system can't be written to at all, and updates never touch the one
+  running;
+- the state partition is checked and repaired at every boot
+  (`fsck.repair=yes`), with no one there to answer;
 - vukery writes each data file whole and on the disk before it replaces the
   old one (vukery 0.0.93 and later), so audits, settings and high scores
   survive a power cut.
@@ -117,8 +154,9 @@ TPM. `systemctl --failed` and `journalctl -b` still have it all.
 
 **It boots to vukery's loading screen:** `vuk`, the blinking cursor and
 "brace for vukery…", from early in the boot until the game draws the same
-screen, turned the way the screen is mounted. It's a Plymouth theme
-(`/usr/share/plymouth/themes/vukery`); `tools/splash.py` draws its pictures.
+screen, turned the way the screen is mounted. It's a Plymouth theme for each
+rotation (`/usr/share/plymouth/themes/vukery-*`); `tools/splash.py` draws its
+pictures.
 
 ![The boot splash](assets/splash.png)
 
@@ -138,17 +176,23 @@ On Linux, with [mkosi](https://github.com/systemd/mkosi) (v27):
 
 ```sh
 mkdir -p mkosi.output
-mkosi --force build     # mkosi.output/vukery-os-installer.raw
+version="$(tools/version)"      # from git; it also sets the slot the UKI boots
+mkosi --image-version="$version" --force build
 ```
 
 It builds two images:
 
-- `mkosi.images/system`: the system the installer writes to the disk;
-- the installer itself (`mkosi.conf` at the top), which carries the system
-  image.
+- `mkosi.images/system`: the system. Its root partition and UKI are split
+  out: they're what the installer writes, and what updates download. Its
+  whole disk image is for trying it in a VM;
+- the installer itself (`mkosi.conf` at the top), which carries the system's
+  root partition and UKI.
 
-CI (`.github/workflows/image.yml`) builds both on every push. A `vX.Y.Z` tag
-publishes the image as a release.
+CI (`.github/workflows/image.yml`) builds both on every push, then boots the
+system in a VM and runs `/usr/lib/vukery-os/check` (read-only system, its own
+slot, the writable layers, the ESP); it fails if anything does. A `vX.Y.Z`
+tag publishes a release: the USB image, and `vukery-os_<version>.root.raw.xz`,
+`vukery-os_<version>.efi` and `SHA256SUMS` for updates.
 
 ## License
 
