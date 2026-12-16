@@ -71,15 +71,17 @@ jobs:
             -drive "file=$disk,format=raw,if=virtio" \
             -smbios "type=11,value=io.systemd.stub.kernel-cmdline-extra=$extra" \
             </dev/null 2>&1 | tee boot.log || true
-          grep -a "vukery-os check:" boot.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' \
+          # the serial console's lines end in \r, and have color codes: plain lines for annotations
+          tr -d '\r' < boot.log | sed 's/\x1b\[[0-9;]*m//g' > boot.txt
+          grep -a "vukery-os check:" boot.txt | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' \
             > checks.txt || true
           echo "::notice title=boot check::$(cat checks.txt)"
-          grep -aq "vukery-os check: PASSED" boot.log
+          grep -aq "vukery-os check: PASSED" boot.txt
 
       - name: Show the end of the boot
         if: failure() && steps.boot.outcome == 'failure'
         run: |
-          tail -n 120 boot.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > tail.txt
+          grep -av "vukery-os check:" boot.txt | tail -n 120 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > tail.txt
           echo "::error title=boot::$(cat tail.txt)"
 
       - name: Compress
