@@ -11,7 +11,6 @@ set -euo pipefail
 
 SYSUPDATE=/usr/lib/systemd/systemd-sysupdate
 ROOT_TYPE=4f68bce3-e8cd-4db1-96e7-fbcaf984b709        # GPT: Linux root (x86-64)
-UKIS=/efi/EFI/Linux
 
 running() {
     # shellcheck source=/dev/null
@@ -29,9 +28,14 @@ slots() {
         sort -V
 }
 
+# the ESP, where each version's UKI is (systemd mounts it at /boot or /efi)
+ukis() {
+    printf '%s/EFI/Linux\n' "$(bootctl --print-esp-path 2>/dev/null || echo /boot)"
+}
+
 # what the boot menu starts next: the newest version whose tries aren't used up (+0)
 next_boot() {
-    find "$UKIS" -maxdepth 1 -name 'vukery-os_*.efi' -printf '%f\n' 2>/dev/null |
+    find "$(ukis)" -maxdepth 1 -name 'vukery-os_*.efi' -printf '%f\n' 2>/dev/null |
         grep -v -- '+0-' | sed -e 's/^vukery-os_//' -e 's/\.efi$//' -e 's/+.*$//' |
         sort -V | tail -n 1
 }

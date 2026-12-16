@@ -26,8 +26,9 @@ echo "UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python" >>/etc/environment
 rm -f /etc/ssh/ssh_host_*
 
 # read-only: what's written goes to the state partition (/state, layered over /etc, /var, /home
-# and /root: etc/fstab); the ESP is mounted at /efi, where updates put each version's UKI
-install -d /state /efi
+# and /root: etc/fstab). The ESP, where updates put each version's UKI, is mounted at /boot
+# (empty in the image) when it's needed
+install -d /state
 # which version this is, as updates compare it (os-release's IMAGE_VERSION, %A in sysupdate.d)
 if [ -n "${IMAGE_VERSION:-}" ]; then
     sed -i '/^IMAGE_ID=/d; /^IMAGE_VERSION=/d' /usr/lib/os-release

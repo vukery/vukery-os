@@ -32,7 +32,10 @@ done
 check "/tmp is writable" "touch /tmp/.vukery-os-check"
 check "the machine has an id" "[ -s /etc/machine-id ]"
 check "the vukery user" "id vukery"
-check "the ESP is at /efi, with this version" "ls /efi/EFI/Linux/vukery-os_$version*.efi"
+check "the ESP is mounted, with this version" \
+    "ls \"\$(bootctl --print-esp-path)\"/EFI/Linux/vukery-os_$version*.efi"
+check "vukery-os shows the version and what boots next" \
+    "vukery-os | grep -q 'next boot: $version'"
 check "the splash has a theme for each rotation" \
     "ls /usr/share/plymouth/themes/vukery-inverted/vukery-inverted.plymouth"
 check "updates are set up" "ls /usr/lib/sysupdate.d/10-root.transfer && command -v vukery-os"
