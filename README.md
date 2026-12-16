@@ -134,7 +134,7 @@ Packages come without anything they only recommend:
 - **finding it:** the machine answers as `<name>.local` (`ssh vukery@grandprix.local`),
   by systemd-resolved's multicast DNS, with no extra daemon;
 - **access:** SSH as `vukery` (password `pinball` unless you changed it; keys only, once yours
-  are in), with `sudo`;
+  are in), with `sudo`, and `rsync` to copy a game over;
 - **the network:** wired or Wi-Fi (iwd), by DHCP or a fixed address
   (systemd-networkd).
 
