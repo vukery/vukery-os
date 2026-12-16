@@ -25,6 +25,27 @@ echo "UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python" >>/etc/environment
 # every machine makes its own SSH host keys, at its first boot
 rm -f /etc/ssh/ssh_host_*
 
+# read-only: what's written goes to the state partition (/state, layered over /etc, /var, /home
+# and /root: etc/fstab); the ESP is mounted at /efi, where updates put each version's UKI
+install -d /state /efi
+# which version this is, as updates compare it (os-release's IMAGE_VERSION, %A in sysupdate.d)
+if [ -n "${IMAGE_VERSION:-}" ]; then
+    sed -i '/^IMAGE_ID=/d; /^IMAGE_VERSION=/d' /usr/lib/os-release
+    printf 'IMAGE_ID=vukery-os\nIMAGE_VERSION=%s\n' "$IMAGE_VERSION" >>/usr/lib/os-release
+fi
+
+# the boot splash, one theme for each way the screen can be mounted: the installer picks one in
+# /etc/plymouth/plymouthd.conf (the system itself is read-only)
+themes=/usr/share/plymouth/themes
+for way in normal inverted left right; do
+    install -d "$themes/vukery-$way"
+    sed "s/^rotation = .*/rotation = \"$way\";/" "$themes/vukery/vukery.script" \
+        >"$themes/vukery-$way/vukery-$way.script"
+    sed -e "s/^Name=.*/Name=vukery-$way/" \
+        -e "s|^ScriptFile=.*|ScriptFile=$themes/vukery-$way/vukery-$way.script|" \
+        "$themes/vukery/vukery.plymouth" >"$themes/vukery-$way/vukery-$way.plymouth"
+done
+
 systemctl enable \
     systemd-networkd systemd-resolved systemd-timesyncd ssh \
     vukery-os-ssh-keys.service vukery-os-firstboot.service vukery.service

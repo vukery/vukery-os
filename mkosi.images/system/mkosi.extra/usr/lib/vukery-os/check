@@ -1,0 +1,43 @@
+#!/bin/bash
+# A boot check, for CI: it boots the system's disk image in a VM with this on the kernel command
+# line (systemd.run=/usr/lib/vukery-os/check) and reads what it prints on the serial console.
+set -uo pipefail
+exec >/dev/console 2>&1
+
+passed=yes
+
+check() {
+    if bash -c "$2" >/dev/null 2>&1; then
+        echo "vukery-os check: ok: $1"
+    else
+        echo "vukery-os check: FAILED: $1"
+        passed=""
+    fi
+}
+
+# shellcheck source=/dev/null
+version="$(. /etc/os-release && echo "${IMAGE_VERSION:-}")"
+root="$(findmnt -no SOURCE /)"
+
+echo "vukery-os check: version $version, root $root ($(findmnt -no FSTYPE /))"
+check "the version is known" "[ -n '$version' ]"
+check "the root is this version's slot" \
+    "[ \"\$(lsblk -no PARTLABEL '$root')\" = 'vukery-os_$version' ]"
+check "the system is read-only" "! touch /usr/.vukery-os-check"
+check "the state partition is at /state" "[ \"\$(findmnt -no FSTYPE /state)\" = ext4 ]"
+for layer in etc var home root; do
+    check "/$layer is layered over the system" "[ \"\$(findmnt -no FSTYPE /$layer)\" = overlay ]"
+    check "/$layer is writable" "touch /$layer/.vukery-os-check && rm /$layer/.vukery-os-check"
+done
+check "/tmp is writable" "touch /tmp/.vukery-os-check"
+check "the machine has an id" "[ -s /etc/machine-id ]"
+check "the vukery user" "id vukery"
+check "the ESP is at /efi, with this version" "ls /efi/EFI/Linux/vukery-os_$version*.efi"
+check "the splash has a theme for each rotation" \
+    "ls /usr/share/plymouth/themes/vukery-inverted/vukery-inverted.plymouth"
+check "updates are set up" "ls /usr/lib/sysupdate.d/10-root.transfer && command -v vukery-os"
+
+echo "vukery-os check: failed units (if any):"
+systemctl --failed --no-legend --plain | sed 's/^/vukery-os check:   /'
+echo "vukery-os check: $([ -n "$passed" ] && echo PASSED || echo FAILED)"
+[ -n "$passed" ]

@@ -1,24 +1,37 @@
 #!/bin/bash
 # The vukery-os USB installer, on the first console as the stick boots:
 #
-# - Install: pick a disk, write vukery-os to it, then set up its user, network and sound;
-# - Repair: change an installed machine's network, sound, name, password, SSH keys or game,
-#   without erasing anything.
+# - Install: pick a disk, lay vukery-os out on it, then set up its user, network and sound;
+# - Repair: change an installed machine's network, sound, name, password, SSH keys or game, or
+#   update its system to this stick's version, without erasing anything.
+#
+# A machine's disk: the ESP (systemd-boot, and a UKI for each version), two slots for the system
+# (read-only erofs, labeled with its version: vukery-os_0.0.4, or _empty), and the state partition
+# (vukery-state), whose upper/ layers over the system's /etc, /var, /home and /root (its etc/fstab).
+# Updates write the slot that isn't running (vukery-os update on the machine, or Repair here).
 #
 # Once its network is set, the stick joins it to take a game and SSH keys copied over SSH (scp).
 # What the machine downloads itself (a game from git, keys from a URL) happens at its next boot
 # (vukery-os-firstboot, from /etc/vukery-os/firstboot.conf).
 set -euo pipefail
 
-IMAGE=/usr/share/vukery-os/vukery-os.raw.zst
+STICK=/usr/share/vukery-os                             # what this stick installs
+ROOT_IMAGE=$STICK/root.raw                             # the system: one slot's contents
+UKI=$STICK/vukery-os.efi                               # its kernel, initrd and command line
+VERSION="$(cat "$STICK/version" 2>/dev/null || echo unknown)"
 ROOT_TYPE=4f68bce3-e8cd-4db1-96e7-fbcaf984b709        # GPT: Linux root (x86-64)
-SMALLEST=$((8 * 1024 * 1024 * 1024))                   # 8 GiB
-MOUNT=/mnt/vukery-os
+ESP_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b         # GPT: EFI system partition
+SMALLEST=$((16 * 1024 * 1024 * 1024))                  # 16 GiB: two slots, and room for a game
+SLOT_SIZE=4GiB                                         # each system slot
+MOUNT=/mnt/vukery-os                                   # the machine, as it boots: its slot, layered
+STATE=/mnt/vukery-os-state                             # its state partition
+ESP_MOUNT=/mnt/vukery-os-esp
+LAYERS=(etc var home root)                             # what's written: on the state partition
+KEPT=/run/vukery-os/kept-data                          # the game's data, while its disk is erased
 LOOK=/mnt/vukery-os-look                               # other drives, looked through for a game
 GAME_DIR=/home/vukery/game
 COPY_HOME=/run/vukery-os/copy          # the copy login's home: what's copied over SSH lands here
 COPY_HOST=vukery-installer.local       # this stick, on the network (resolved's mDNS)
-SPLASH=/usr/share/plymouth/themes/vukery/vukery.script   # the boot splash: its rotation line
 
 IWD=net.connman.iwd                    # iwd, on D-Bus: the stick's own Wi-Fi
 
@@ -124,13 +137,53 @@ disks() {
     done < <(lsblk -dbnpo NAME,TYPE,SIZE,MODEL -e 1,7,11)
 }
 
+# a disk's system slots, one a line: NAME LABEL (vukery-os_0.0.4, or _empty)
+slots() {
+    lsblk -lnpo NAME,PARTTYPE,PARTLABEL "$1" |
+        awk -v type="$ROOT_TYPE" '$2 == type { print $1, $3 }'
+}
+
+# the slot that boots: the newest version's
 root_partition() {
+    slots "$1" | awk '$2 ~ /^vukery-os_/ { sub(/^vukery-os_/, "", $2); print $2, $1 }' |
+        sort -V | tail -n 1 | cut -d' ' -f2
+}
+
+slot_version() {
+    lsblk -no PARTLABEL "$1" | sed 's/^vukery-os_//'
+}
+
+esp_partition() {
+    lsblk -lnpo NAME,PARTTYPE "$1" | awk -v type="$ESP_TYPE" '$2 == type { print $1; exit }'
+}
+
+state_partition() {
+    lsblk -lnpo NAME,PARTLABEL "$1" | awk '$2 == "vukery-state" { print $1; exit }'
+}
+
+# vukery-os from before the slots (0.0.3 and older): one root partition, written to directly
+old_root() {
+    [ -z "$(state_partition "$1")" ] || return 0
     lsblk -lnpo NAME,PARTTYPE "$1" | awk -v type="$ROOT_TYPE" '$2 == type { print $1; exit }'
 }
 
+# a partition's number: sda3 and nvme0n1p3 are both 3
+part_number() {
+    printf '%s\n' "${1##*[!0-9]}"
+}
+
+# the machine as it boots, at $MOUNT: its slot (read-only), with the state partition's layers
 mount_root() {
-    mkdir -p "$MOUNT"
-    mount "$root" "$MOUNT"
+    local layer
+    mkdir -p "$MOUNT" "$STATE"
+    mount -o ro "$root" "$MOUNT"
+    mount "$(state_partition "$disk")" "$STATE"
+    for layer in "${LAYERS[@]}"; do
+        install -d "$STATE/upper/$layer" "$STATE/work/$layer"
+        mount -t overlay overlay \
+            -o "lowerdir=$MOUNT/$layer,upperdir=$STATE/upper/$layer,workdir=$STATE/work/$layer" \
+            "$MOUNT/$layer"
+    done
 }
 
 # vukery's home is its own: the image can come with it owned by root (as it was built)
@@ -141,25 +194,29 @@ own_home() {
 }
 
 unmount_root() {
+    local layer
     sync
-    umount "$MOUNT"
+    for layer in "${LAYERS[@]}"; do
+        umount "$MOUNT/$layer" 2>/dev/null || true
+    done
+    umount "$STATE" 2>/dev/null || true
+    umount "$MOUNT" 2>/dev/null || true
 }
 
-# disks with vukery-os on them, one a line: NAME SIZE MODEL (machine name)
+# disks with vukery-os on them, one a line: NAME SIZE MODEL (machine name, version)
 installed() {
-    local line name part host
+    local line host
     while read -r line; do
-        name="${line%% *}"
-        part="$(root_partition "$name")"
-        [ -n "$part" ] || continue
-        mkdir -p "$MOUNT"
-        mount -o ro "$part" "$MOUNT" 2>/dev/null || continue
-        if [ -d "$MOUNT/etc/vukery-os" ]; then
+        disk="${line%% *}"
+        root="$(root_partition "$disk")"
+        [ -n "$root" ] && [ -n "$(state_partition "$disk")" ] || continue
+        if mount_root 2>/dev/null && [ -d "$MOUNT/etc/vukery-os" ]; then
             host="$(cat "$MOUNT/etc/hostname" 2>/dev/null || echo '?')"
-            printf '%s (%s)\n' "$line" "$host"
+            printf '%s (%s, vukery-os %s)\n' "$line" "$host" "$(slot_version "$root")"
         fi
-        umount "$MOUNT"
+        unmount_root
     done < <(disks)
+    disk="" root=""
 }
 
 # ---- what the machine is told at its next boot
@@ -527,10 +584,14 @@ ask_rotation() {
     esac
     install -d "$MOUNT/etc/vukery-os"
     printf '%s\n' "$way" >"$MOUNT/etc/vukery-os/rotation"
-    # the boot splash turns the same way
-    if [ -e "$MOUNT$SPLASH" ]; then
-        sed -i "s/^rotation = .*/rotation = \"$way\";/" "$MOUNT$SPLASH"
-    fi
+    # the boot splash turns the same way: it has a theme for each
+    install -d "$MOUNT/etc/plymouth"
+    cat >"$MOUNT/etc/plymouth/plymouthd.conf" <<EOF
+# The boot splash: vukery's loading screen, turned as the screen is mounted, at once (no delay).
+[Daemon]
+Theme=vukery-$way
+ShowDelay=0
+EOF
 }
 
 # a card's first playback device: 0 on most, 3 on an HDMI-only one
@@ -875,11 +936,98 @@ ask_game() {
 
 # ---- install
 
+# the game's data (audits, settings, high scores) from vukery-os already on the disk, kept in
+# memory while the disk is erased
+keep_data() {
+    local old size
+    rm -rf "$KEPT"
+    root="$(root_partition "$disk")"
+    old="$(old_root "$disk")"
+    if [ -n "$root" ] && [ -n "$(state_partition "$disk")" ]; then
+        mount_root 2>/dev/null || true
+    elif [ -n "$old" ]; then
+        mkdir -p "$MOUNT"
+        mount -o ro "$old" "$MOUNT" 2>/dev/null || true
+    fi
+
+    if [ -d "$MOUNT$GAME_DIR/data" ]; then
+        echo
+        echo "This disk has vukery-os on it, with a game."
+        if [ "$(choose "  Keep the game's data (audits, settings, high scores)?" Yes No)" = Yes ]
+        then
+            size="$(du -sm "$MOUNT$GAME_DIR/data" | cut -f1)"
+            if [ "$size" -gt 512 ]; then
+                echo "  It's ${size} MB: too big to keep in memory. Copy it off first."
+            else
+                install -d "$KEPT"
+                cp -a "$MOUNT$GAME_DIR/data/." "$KEPT/"
+                echo "  Kept. It goes back into the game once the game is in place."
+            fi
+        fi
+    fi
+    if [ -n "$old" ]; then
+        umount "$MOUNT" 2>/dev/null || true
+    else
+        unmount_root
+    fi
+    root=""
+}
+
+# the kept data, for the first boot to put into the game (firstboot: KEPT_DATA)
+restore_data() {
+    local owner
+    [ -d "$KEPT" ] || return 0
+    owner="$(awk -F: '$1 == "vukery" { print $3 ":" $4 }' "$MOUNT/etc/passwd")"
+    install -d "$MOUNT/home/vukery/.kept-data"
+    cp -a "$KEPT/." "$MOUNT/home/vukery/.kept-data/"
+    chown -R "$owner" "$MOUNT/home/vukery/.kept-data"
+    firstboot_set KEPT_DATA yes
+}
+
+# the boot loader, and this stick's version as the one to boot (no tries: it's the only one)
+install_boot() {
+    local boot=/usr/lib/systemd/boot/efi/systemd-bootx64.efi
+    mkdir -p "$ESP_MOUNT"
+    mount "$(esp_partition "$disk")" "$ESP_MOUNT"
+    install -d "$ESP_MOUNT/EFI/BOOT" "$ESP_MOUNT/EFI/systemd" "$ESP_MOUNT/EFI/Linux" \
+        "$ESP_MOUNT/loader"
+    cp "$boot" "$ESP_MOUNT/EFI/BOOT/BOOTX64.EFI"
+    cp "$boot" "$ESP_MOUNT/EFI/systemd/systemd-bootx64.efi"
+    cp "$UKI" "$ESP_MOUNT/EFI/Linux/vukery-os_$VERSION.efi"
+    # no menu: it boots the newest version (hold Space while it starts to see them)
+    printf 'timeout 0\neditor no\n' >"$ESP_MOUNT/loader/loader.conf"
+    sync
+    umount "$ESP_MOUNT"
+}
+
+# the disk laid out from scratch: ESP, two slots (this version in the first), state
+write_disk() {
+    printf '\nWriting vukery-os %s to %s…\n' "$VERSION" "$disk"
+    wipefs -aq "$disk"
+    sfdisk -q --wipe always --wipe-partitions always "$disk" <<EOF
+label: gpt
+size=1GiB, type=uefi, name=ESP
+size=$SLOT_SIZE, type=$ROOT_TYPE, name=vukery-os_$VERSION
+size=$SLOT_SIZE, type=$ROOT_TYPE, name=_empty
+type=linux, name=vukery-state
+EOF
+    partx -u "$disk" 2>/dev/null || blockdev --rereadpt "$disk"
+    udevadm settle
+    root="$(root_partition "$disk")"
+    [ -n "$root" ] && [ -n "$(esp_partition "$disk")" ] && [ -n "$(state_partition "$disk")" ] ||
+        { echo "The partitions on $disk didn't come out right."; return 1; }
+
+    dd if="$ROOT_IMAGE" of="$root" bs=4M oflag=direct conv=fsync status=progress
+    mkfs.vfat -F 32 -n ESP "$(esp_partition "$disk")" >/dev/null
+    mkfs.ext4 -q -F -L vukery-state "$(state_partition "$disk")"
+    install_boot
+}
+
 install_disk() {
     local found choice
     mapfile -t found < <(disks)
     if [ "${#found[@]}" -eq 0 ]; then
-        echo "No disk to install to (8 GB at least, not this stick)."
+        echo "No disk to install to (16 GB at least, not this stick)."
         pause "Press Enter to look again."
         return 1
     fi
@@ -889,16 +1037,12 @@ install_disk() {
     printf '\n\e[1mEverything on %s will be erased.\e[0m\n' "$disk"
     [ "$(ask "Type erase to go on")" = erase ] || return 1
 
-    printf '\nWriting vukery-os to %s…\n' "$disk"
-    zstd -dc "$IMAGE" | dd of="$disk" bs=4M iflag=fullblock oflag=direct conv=fsync status=progress
-    sync
-    partx -u "$disk" 2>/dev/null || blockdev --rereadpt "$disk"
-    udevadm settle
-    root="$(root_partition "$disk")"
-    [ -n "$root" ] || { echo "No root partition on $disk after writing it."; pause; return 1; }
+    keep_data
+    write_disk || { pause; return 1; }
 
     mount_root
     own_home
+    restore_data
     echo
     ask_password
     echo
@@ -928,6 +1072,39 @@ install_disk() {
 
 # ---- repair
 
+# this stick's version into the slot that isn't booting; the next start boots it, three tries,
+# then back to the one there now. Each step leaves the machine able to boot what it has now.
+update_system() {
+    local current slot old n
+    current="$(slot_version "$root")"
+    if [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" = "$current" ]; then
+        echo "This machine has vukery-os $current, and this stick $VERSION: nothing to update."
+        return
+    fi
+    slot="$(slots "$disk" | awk -v keep="$root" '$1 != keep { print $1; exit }')"
+    old="$(slot_version "$slot")"
+    n="$(part_number "$slot")"
+    printf 'Updating vukery-os %s to %s (the game and settings stay)…\n' "$current" "$VERSION"
+
+    mkdir -p "$ESP_MOUNT"
+    mount "$(esp_partition "$disk")" "$ESP_MOUNT"
+    # first, the slot is no version's: nothing boots it while it's written
+    sfdisk -q --no-reread --part-label "$disk" "$n" _empty
+    rm -f "$ESP_MOUNT/EFI/Linux/vukery-os_$old.efi" "$ESP_MOUNT/EFI/Linux/vukery-os_$old+"*.efi
+    sync
+    dd if="$ROOT_IMAGE" of="$slot" bs=4M oflag=direct conv=fsync status=progress
+    sfdisk -q --no-reread --part-label "$disk" "$n" "vukery-os_$VERSION"
+    sync
+    # last, its UKI, whole before it has its name: from then on it's what boots
+    cp "$UKI" "$ESP_MOUNT/EFI/Linux/vukery-os_$VERSION.part"
+    sync
+    mv "$ESP_MOUNT/EFI/Linux/vukery-os_$VERSION.part" \
+        "$ESP_MOUNT/EFI/Linux/vukery-os_$VERSION+3.efi"
+    sync
+    umount "$ESP_MOUNT"
+    echo "Done: it starts vukery-os $VERSION next. If that can't boot, it goes back to $current."
+}
+
 repair() {
     local found choice item
     mapfile -t found < <(installed)
@@ -951,6 +1128,7 @@ repair() {
             "Network" "Time zone" "Screen rotation" "Sound" "Machine name" \
             "Password (vukery)" \
             "SSH keys" "Game (from a drive, git or the network)" \
+            "Update vukery-os to $VERSION (keeps everything)" \
             "Done: restart")"
         echo
         case "$item" in
@@ -969,6 +1147,10 @@ repair() {
                 network_copy
                 pause
                 ;;
+            Update*)
+                update_system
+                pause
+                ;;
             Done*) break ;;
         esac
     done
@@ -982,9 +1164,10 @@ repair() {
 main() {
     big_text
     banner
-    [ -r "$IMAGE" ] || { echo "This stick has no vukery-os image in it."; sleep 30; exit 1; }
-    case "$(choose "Do" "Install vukery-os (erases a disk)" \
-        "Repair a machine (network, sound, password, SSH keys, game)" "Restart")" in
+    [ -r "$ROOT_IMAGE" ] && [ -r "$UKI" ] ||
+        { echo "This stick has no vukery-os image in it."; sleep 30; exit 1; }
+    case "$(choose "Do" "Install vukery-os $VERSION (erases a disk)" \
+        "Repair or update a machine (network, sound, password, SSH keys, game)" "Restart")" in
         Install*) install_disk ;;
         Repair*) repair ;;
         Restart) systemctl reboot ;;

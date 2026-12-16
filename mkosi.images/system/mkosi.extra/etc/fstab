@@ -1,0 +1,11 @@
+# vukery-os: the system is read-only (its slot is root= on the kernel line, from the UKI). What
+# this machine changes lives on its state partition, layered over the system's own /etc, /var,
+# /home and /root. All of it is mounted in the initrd (x-initrd.mount), before the system starts:
+# paths in the options are as the initrd sees them, under /sysroot.
+PARTLABEL=vukery-state  /state  ext4  x-initrd.mount,noatime  0  2
+overlay  /etc   overlay  x-initrd.mount,x-systemd.requires-mounts-for=/sysroot/state,lowerdir=/sysroot/etc,upperdir=/sysroot/state/upper/etc,workdir=/sysroot/state/work/etc  0  0
+overlay  /var   overlay  x-initrd.mount,x-systemd.requires-mounts-for=/sysroot/state,lowerdir=/sysroot/var,upperdir=/sysroot/state/upper/var,workdir=/sysroot/state/work/var  0  0
+overlay  /home  overlay  x-initrd.mount,x-systemd.requires-mounts-for=/sysroot/state,lowerdir=/sysroot/home,upperdir=/sysroot/state/upper/home,workdir=/sysroot/state/work/home  0  0
+overlay  /root  overlay  x-initrd.mount,x-systemd.requires-mounts-for=/sysroot/state,lowerdir=/sysroot/root,upperdir=/sysroot/state/upper/root,workdir=/sysroot/state/work/root  0  0
+# X and the rest write their sockets and scratch files here
+tmpfs  /tmp  tmpfs  mode=1777,nosuid,nodev  0  0

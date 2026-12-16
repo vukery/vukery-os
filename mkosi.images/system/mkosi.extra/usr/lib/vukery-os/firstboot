@@ -7,7 +7,8 @@ set -euo pipefail
 CONF=/etc/vukery-os/firstboot.conf
 GAME_DIR=/home/vukery/game
 
-SSH_KEYS="" GAME="" GAME_HTTPS="" BRANCH="" REPLACE_GAME="" SOUND=""
+SSH_KEYS="" GAME="" GAME_HTTPS="" BRANCH="" REPLACE_GAME="" SOUND="" KEPT_DATA=""
+# KEPT_DATA=yes: the installer kept the game's data from the system it replaced
 # GAME_PACKAGES=yes: the installer copied the game in; its packages are set up below
 # shellcheck source=/dev/null
 . "$CONF"
@@ -60,6 +61,12 @@ if [ -n "$GAME" ]; then
             as_game "${clone[@]}" "$GAME_HTTPS" "$GAME_DIR"
         fi
     fi
+fi
+if [ -n "$KEPT_DATA" ] && [ -d /home/vukery/.kept-data ] && [ -d "$GAME_DIR" ]; then
+    echo "The game's data (audits, settings, high scores), kept from before"
+    install -d -o vukery -g vukery "$GAME_DIR/data"
+    cp -a /home/vukery/.kept-data/. "$GAME_DIR/data/"
+    rm -rf /home/vukery/.kept-data
 fi
 if [ -d "$GAME_DIR" ]; then
     echo "Its packages"

@@ -1,0 +1,23 @@
+# An update, part 2: the new version's UKI on the ESP, with three tries (+3). The next power-on
+# boots it; if it doesn't get through a boot in three, the boot menu goes back to the old one.
+[Transfer]
+ProtectVersion=%A
+# releases aren't signed: the files are checked against SHA256SUMS, fetched over HTTPS
+Verify=no
+
+[Source]
+Type=url-file
+Path=https://github.com/vukery/vukery-os/releases/latest/download/
+MatchPattern=vukery-os_@v.efi
+
+[Target]
+Type=regular-file
+Path=/EFI/Linux
+PathRelativeTo=esp
+MatchPattern=vukery-os_@v+@l-@d.efi \
+             vukery-os_@v+@l.efi \
+             vukery-os_@v.efi
+Mode=0444
+TriesLeft=3
+TriesDone=0
+InstancesMax=2

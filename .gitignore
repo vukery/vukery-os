@@ -7,3 +7,4 @@ mkosi.cache/
 *.xz
 *.zst
 mkosi.tools/
+mkosi.images/system/mkosi.conf.d/50-root.conf
