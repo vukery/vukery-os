@@ -3,12 +3,13 @@
 set -euxo pipefail   # -x: the build log shows each step, and so which one failed
 
 # vukery runs the game, and is the login for SSH and the console: password pinball until the
-# installer changes it, and sudo (its groups made if the image lacks one)
-for group in dialout audio video render input sudo; do
+# installer changes it, and sudo (its groups made if the image lacks one); systemd-journal so
+# journalctl -u vukery shows the game's output without sudo
+for group in dialout audio video render input sudo systemd-journal; do
     getent group "$group" >/dev/null || groupadd --system "$group"
 done
 useradd --create-home --shell /bin/bash \
-    --groups dialout,audio,video,render,input,sudo vukery
+    --groups dialout,audio,video,render,input,sudo,systemd-journal vukery
 echo vukery:pinball | chpasswd
 install -d /etc/vukery-os
 echo vukery >/etc/vukery-os/admin
