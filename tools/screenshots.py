@@ -199,7 +199,7 @@ def main() -> int:
         answer("", "05-network")
         answer("1", "06-wired")
         answer("", "07-game")
-        answer("3", "08-ssh-keys")                 # copy it over the network
+        answer("2", "08-ssh-keys")                 # copy it over the network
         answer("1", "09-pairing", seconds=10)      # the keys too: the pairing code
         answer("", "10-name", seconds=5)           # no computer here: go on without it
         answer("grandprix", "11-time-zone")

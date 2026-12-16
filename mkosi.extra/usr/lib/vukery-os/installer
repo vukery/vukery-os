@@ -1168,7 +1168,7 @@ install_disk() {
     echo "Install vukery-os on:"
     choice="$(choose "Disk" "${found[@]}")"
     disk="${choice%% *}"
-    printf '\n\e[1mEverything on %s will be erased.\e[0m\n' "$disk"
+    printf '\n\e[1;97mEverything on %s will be erased.\e[0;97m\n' "$disk"
     [ "$(ask "Type erase to go on")" = erase ] || return 1
 
     keep_data
@@ -1198,7 +1198,7 @@ install_disk() {
     ask_sound
     unmount_root
 
-    printf '\n\e[1mvukery-os is installed.\e[0m Take the stick out, then press Enter to restart.\n'
+    printf '\n\e[1;97mvukery-os is installed.\e[0;97m Take the stick out, then press Enter to restart.\n'
     printf 'At its first boot the machine sets itself up, so connect its network.\n'
     pause ""
     systemctl reboot
