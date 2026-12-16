@@ -84,6 +84,24 @@ jobs:
           grep -av "vukery-os check:" boot.txt | tail -n 120 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > tail.txt
           echo "::error title=boot::$(cat tail.txt)"
 
+      # the installer's screens, for vukery's docs: the stick in a VM, answered step by step. They
+      # go to the screenshots branch, where anyone can fetch them
+      - name: Installer screenshots
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
+        run: |
+          installer="$(ls mkosi.output/vukery-os-installer*.raw | head -n 1)"
+          sudo timeout 1500 python3 tools/screenshots.py "$installer" screenshots
+          sudo chown -R "$(id -u):$(id -g)" screenshots
+          cd screenshots
+          git init -q -b screenshots
+          git add -- *.png
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -qm "The installer's screens, at ${{ github.sha }}"
+          git push -q -f \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
+            screenshots
+
       - name: Compress
         run: |
           version="${{ steps.version.outputs.version }}"
