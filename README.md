@@ -31,7 +31,9 @@ and other machines haven't tried it yet. Its user docs are with vukery's, in
    - the disk to install to (16 GB or more), and asks you to type `erase`
      before wiping it. If it already has vukery-os with a game, it offers to
      keep the game's data (audits, settings, high scores): it goes back into
-     the game at the first boot, once the game is in place;
+     the game at the first boot, once the game is in place. The machine's SSH
+     host keys are kept too, so computers that know it don't warn that it
+     changed;
    - a new password for `vukery` (Enter keeps `pinball`);
    - the network: wired or Wi-Fi, automatic or a fixed address;
    - the game: the one it found on a drive, one to download with git, or one
@@ -58,7 +60,8 @@ and other machines haven't tried it yet. Its user docs are with vukery's, in
      `<name>.local` on the network, so each machine needs its own;
    - the time zone;
    - which way up the screen is mounted (Grand Prix's is upside down);
-   - the sound card the game plays on.
+   - the sound card the game plays on, with a test tone. Cards that only play
+     to a screen (HDMI) come last, marked.
 6. Take the stick out and restart, with the network plugged in. The first
    boot downloads what's left (a game from git, keys from a URL) and sets up
    the game's packages, which takes a few minutes. From then on, the game
@@ -133,6 +136,7 @@ Packages come without anything they only recommend:
 - **the game:** `git`, and `uv` with Python 3.15 already installed;
 - **finding it:** the machine answers as `<name>.local` (`ssh vukery@grandprix.local`),
   by systemd-resolved's multicast DNS, with no extra daemon;
+- **the game's output:** `journalctl -u vukery -f`, as `vukery` (no `sudo`);
 - **access:** SSH as `vukery` (password `pinball` unless you changed it; keys only, once yours
   are in), with `sudo`, and `rsync` to copy a game over;
 - **the network:** wired or Wi-Fi (iwd), by DHCP or a fixed address

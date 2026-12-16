@@ -28,6 +28,7 @@ STATE=/mnt/vukery-os-state                             # its state partition
 ESP_MOUNT=/mnt/vukery-os-esp
 LAYERS=(etc var home root)                             # what's written: on the state partition
 KEPT=/run/vukery-os/kept-data                          # the game's data, while its disk is erased
+KEPT_KEYS=/run/vukery-os/kept-host-keys                # its SSH host keys, likewise
 LOOK=/mnt/vukery-os-look                               # other drives, looked through for a game
 GAME_DIR=/home/vukery/game
 COPY_HOME=/run/vukery-os/copy          # the copy login's home: what's copied over SSH lands here
@@ -610,8 +611,37 @@ ask_network() {
 }
 
 # the cards this computer has, one a line: ID  description (from the kernel: no ALSA needed)
+# a card's playback devices, one a line: NUMBER NAME (HDMI 0, ALC897 Analog, USB Audio…)
+playback() {
+    local pcm
+    for pcm in /proc/asound/"$1"/pcm*p; do
+        [ -e "$pcm/info" ] || continue
+        pcm="${pcm##*/pcm}"
+        printf '%s %s\n' "${pcm%p}" "$(sed -n 's/^name: //p' "/proc/asound/$1/pcm${pcm}/info")"
+    done
+}
+
+# a card that only plays to a screen (HDMI or DisplayPort): no speakers of its own
+screen_only() {
+    ! grep -qviE '^[0-9]+ .*(HDMI|DP|DisplayPort)' < <(playback "$1")
+}
+
+# the cards, one a line: NAME  DESCRIPTION; the ones that only play to a screen last, marked
 cards() {
-    sed -n 's/^ *[0-9]* \[\([^ ]*\) *\]: \(.*\)$/\1  \2/p' /proc/asound/cards 2>/dev/null
+    local line card
+    local -a speakers=() screens=()
+    while read -r line; do
+        card="${line%%  *}"
+        # a card that plays nothing (a microphone) isn't offered
+        [ -n "$(playback "$card")" ] || continue
+        if screen_only "$card"; then
+            screens+=("$line  (HDMI only: the screen's sound)")
+        else
+            speakers+=("$line")
+        fi
+    done < <(sed -n 's/^ *[0-9]* \[\([^ ]*\) *\]: \(.*\)$/\1  \2/p' /proc/asound/cards \
+        2>/dev/null)
+    printf '%s\n' "${speakers[@]}" "${screens[@]}" | sed '/^$/d'
 }
 
 # the machine's time zone (the game's clock: audits, high scores, logs)
@@ -656,15 +686,29 @@ EOF
 }
 
 # a card's first playback device: 0 on most, 3 on an HDMI-only one
+# a card's first playback device: the first that isn't HDMI, if it has one (0 on most; 3 on an
+# Intel card that only plays to the screen)
 first_device() {
-    local pcm
-    for pcm in /proc/asound/"$1"/pcm*p; do
-        [ -e "$pcm" ] || continue
-        pcm="${pcm##*/pcm}"
-        printf '%s\n' "${pcm%p}"
-        return
+    local device
+    device="$(playback "$1" | grep -viE '^[0-9]+ .*(HDMI|DP|DisplayPort)' | head -n 1)"
+    [ -n "$device" ] || device="$(playback "$1" | head -n 1)"
+    if [ -n "$device" ]; then
+        printf '%s\n' "${device%% *}"
+    else
+        echo 0
+    fi
+}
+
+# a sound on the card, turned up first (a new card can start muted): it's heard, or it's the
+# wrong card
+test_sound() {
+    local card="$1" control
+    for control in Master PCM Speaker Headphone Front; do
+        amixer -q -c "$card" sset "$control" 80% unmute 2>/dev/null || true
     done
-    echo 0
+    echo "  Playing a tone on each side…"
+    timeout 15 speaker-test -D "plughw:$card,$(first_device "$card")" -c 2 -t sine -f 440 \
+        -l 1 >/dev/null 2>&1 || true
 }
 
 ask_sound() {
@@ -676,11 +720,19 @@ ask_sound() {
         rm -f "$MOUNT/etc/asound.conf"
         return
     fi
-    card="$(choose "  Card" "${found[@]}" "Automatic (the first)")"
+    while true; do
+        card="$(choose "  Card" "${found[@]}" "Automatic (the first)")"
+        [ "$card" != "Automatic (the first)" ] || break
+        card="${card%%  *}"
+        test_sound "$card"
+        case "$(choose "  Did you hear it from the game's speakers?" "Yes" \
+            "No: try another card" "Keep it anyway")" in
+            Yes | Keep*) break ;;
+        esac
+    done
     if [ "$card" = "Automatic (the first)" ]; then
         rm -f "$MOUNT/etc/asound.conf"
     else
-        card="${card%%  *}"
         # by the card's name, which stays put when USB cards come and go (defaults.pcm.card only
         # takes a number); dmix lets several programs play at once
         cat >"$MOUNT/etc/asound.conf" <<EOF
@@ -1003,10 +1055,11 @@ ask_game() {
 # ---- install
 
 # the game's data (audits, settings, high scores) from vukery-os already on the disk, kept in
-# memory while the disk is erased
+# memory while the disk is erased; and the machine's SSH host keys, so computers that know it
+# don't warn that its identification has changed
 keep_data() {
     local old size
-    rm -rf "$KEPT"
+    rm -rf "$KEPT" "$KEPT_KEYS"
     root="$(root_partition "$disk")"
     old="$(old_root "$disk")"
     if [ -n "$root" ] && [ -n "$(state_partition "$disk")" ]; then
@@ -1016,6 +1069,10 @@ keep_data() {
         mount -o ro "$old" "$MOUNT" 2>/dev/null || true
     fi
 
+    if [ -d "$MOUNT/etc/vukery-os" ] && compgen -G "$MOUNT/etc/ssh/ssh_host_*_key" >/dev/null; then
+        install -d -m 0700 "$KEPT_KEYS"
+        cp -a "$MOUNT"/etc/ssh/ssh_host_* "$KEPT_KEYS/"
+    fi
     if [ -d "$MOUNT$GAME_DIR/data" ]; then
         echo
         echo "This disk has vukery-os on it, with a game."
@@ -1039,9 +1096,14 @@ keep_data() {
     root=""
 }
 
-# the kept data, for the first boot to put into the game (firstboot: KEPT_DATA)
+# the kept data, for the first boot to put into the game (firstboot: KEPT_DATA), and the kept
+# host keys, as they were
 restore_data() {
     local owner
+    if [ -d "$KEPT_KEYS" ]; then
+        install -d "$MOUNT/etc/ssh"
+        cp -a "$KEPT_KEYS"/. "$MOUNT/etc/ssh/"
+    fi
     [ -d "$KEPT" ] || return 0
     owner="$(awk -F: '$1 == "vukery" { print $3 ":" $4 }' "$MOUNT/etc/passwd")"
     install -d "$MOUNT/home/vukery/.kept-data"
