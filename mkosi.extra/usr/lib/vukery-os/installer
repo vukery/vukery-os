@@ -626,7 +626,13 @@ screen_only() {
     ! grep -qviE '^[0-9]+ .*(HDMI|DP|DisplayPort)' < <(playback "$1")
 }
 
-# the cards, one a line: NAME  DESCRIPTION; the ones that only play to a screen last, marked
+# what a card plays to, as its driver names its outputs: "ALC897 Analog, HDMI 0"
+outputs() {
+    playback "$1" | cut -d' ' -f2- | paste -sd, - | sed 's/,/, /g'
+}
+
+# the cards, one a line: NAME  DESCRIPTION, then what it plays to; the ones that only play to a
+# screen last, marked
 cards() {
     local line card
     local -a speakers=() screens=()
@@ -635,9 +641,9 @@ cards() {
         # a card that plays nothing (a microphone) isn't offered
         [ -n "$(playback "$card")" ] || continue
         if screen_only "$card"; then
-            screens+=("$line  (HDMI only: the screen's sound)")
+            screens+=("$line  (plays to: $(outputs "$card"): the screen only, not speakers)")
         else
-            speakers+=("$line")
+            speakers+=("$line  (plays to: $(outputs "$card"))")
         fi
     done < <(sed -n 's/^ *[0-9]* \[\([^ ]*\) *\]: \(.*\)$/\1  \2/p' /proc/asound/cards \
         2>/dev/null)
