@@ -37,6 +37,7 @@ IWD=net.connman.iwd                    # iwd, on D-Bus: the stick's own Wi-Fi
 
 disk="" root=""
 wifi_file=""                           # the Wi-Fi network this stick joined: its iwd file
+wifi_kept_unjoined=""                  # kept without the stick joining it: no copying over it
 # what the copy screen asks for: the game, SSH keys, the machine's deploy key (for that git URL)
 want_game_copy="" want_keys_copy="" want_deploy_key=""
 
@@ -348,20 +349,29 @@ wifi_networks() {
     done
 }
 
-# the stick joins the network: a hidden one (no path) by its name. Prints why not, if it can't.
+# the stick joins the network as the machine will at its boot: iwd, started again with the
+# network's file there, joins it by itself. If it doesn't, it's asked to (a hidden one, with no
+# path, by its name). Prints why not, if it can't.
 wifi_connect() {
-    local station="$1" path="$2" ssid="$3" error
-    # iwd picks up the network's new file
-    sleep 1
-    busctl call "$IWD" "$station" "$IWD.Station" Disconnect >/dev/null 2>&1 || true
+    local path="$1" ssid="$2" station state="" error=""
+    systemctl restart iwd.service
+    station="$(wifi_station)" || { printf 'the Wi-Fi card went away'; return 1; }
+    for _ in $(seq 1 40); do
+        state="$(busctl get-property "$IWD" "$station" "$IWD.Station" State 2>/dev/null)"
+        [ "$state" != 's "connected"' ] || return 0
+        sleep 0.5
+    done
+
     if [ -n "$path" ]; then
-        error="$(busctl --timeout=45 call "$IWD" "$path" "$IWD.Network" Connect 2>&1)" &&
-            return 0
+        # the network's path is under the station's, which is new since iwd started again
+        error="$(busctl --timeout=30 call "$IWD" "$station/${path##*/}" "$IWD.Network" \
+            Connect 2>&1)" && return 0
     else
-        error="$(busctl --timeout=45 call "$IWD" "$station" "$IWD.Station" \
+        error="$(busctl --timeout=30 call "$IWD" "$station" "$IWD.Station" \
             ConnectHiddenNetwork s "$ssid" 2>&1)" && return 0
     fi
-    printf '%s' "${error#Call failed: }"
+    state="$(busctl get-property "$IWD" "$station" "$IWD.Station" State 2>/dev/null)"
+    printf '%s; Wi-Fi: %s' "${error#Call failed: }" "${state#s }"
     return 1
 }
 
@@ -377,6 +387,7 @@ iwd_passphrase() {
 wifi_join() {
     local station networks=() labels=() line path bars name security choice i ssid passphrase
     local error tmp
+    wifi_kept_unjoined=""
     wifi_start
     if ! station="$(wifi_station)"; then
         echo "  No Wi-Fi on this computer (or its card needs firmware vukery-os doesn't have)."
@@ -386,6 +397,8 @@ wifi_join() {
 
     while true; do
         echo "  Looking for networks…"
+        # iwd may have started again since (joining does that)
+        station="$(wifi_station)" || { echo "  The Wi-Fi card went away."; pause; return 1; }
         mapfile -t networks < <(wifi_networks "$station")
         labels=()
         for line in "${networks[@]}"; do
@@ -444,22 +457,31 @@ wifi_join() {
             fi
             # written whole, then moved in: iwd reads a file as soon as it appears
             tmp="/var/lib/iwd/.joining.tmp"
+            : >"$tmp"
             if [ -n "$passphrase" ]; then
-                printf '[Security]\nPassphrase=%s\n' "$(iwd_passphrase "$passphrase")" >"$tmp"
-            else
-                : >"$tmp"
+                printf '[Security]\nPassphrase=%s\n' "$(iwd_passphrase "$passphrase")" >>"$tmp"
+            fi
+            # iwd only joins a hidden network by itself when its file says so
+            if [ "$security" = hidden ]; then
+                printf '[Settings]\nHidden=true\n' >>"$tmp"
             fi
             chmod 0600 "$tmp"
             mv "$tmp" "$wifi_file"
 
-            printf '  Joining %s (up to 45 seconds)…\n' "$ssid"
-            if error="$(wifi_connect "$station" "$path" "$ssid")"; then
+            printf '  Joining %s (up to a minute)…\n' "$ssid"
+            if error="$(wifi_connect "$path" "$ssid")"; then
                 printf '  \e[1;92mJoined %s.\e[0;97m\n' "$ssid"
                 return 0
             fi
-            echo "  Couldn't join $ssid: is the password right? ($error)"
-            case "$(choose "  Then" "Try again" "Pick another network" "Back")" in
+            echo "  This stick couldn't join $ssid: is the password right? ($error)"
+            case "$(choose "  Then" "Try again" \
+                "Keep it: the machine joins it at its boot (nothing is copied over it now)" \
+                "Pick another network" "Back")" in
                 "Try again") ;;
+                Keep*)
+                    wifi_kept_unjoined=yes
+                    return 0
+                    ;;
                 Pick*) continue 2 ;;
                 Back) return 1 ;;
             esac
@@ -700,7 +722,7 @@ copy_game_dir() {
         echo "  The game there before is kept as $GAME_DIR.previous."
     fi
     printf '  Copying the game from %s…\n' "$label"
-    cp -r "$from" "$MOUNT$GAME_DIR"
+    cp -R "$from" "$MOUNT$GAME_DIR"
     # FAT keeps no owners or modes: the game's user owns it, files read and written as usual
     uid="$(awk -F: '$1 == "vukery" { print $3 }' "$MOUNT/etc/passwd")"
     gid="$(awk -F: '$1 == "vukery" { print $4 }' "$MOUNT/etc/passwd")"
@@ -768,8 +790,9 @@ network_up() {
     for file in "$MOUNT"/var/lib/iwd/*.psk "$MOUNT"/var/lib/iwd/*.open; do
         [ ! -e "$file" ] || cp "$file" /var/lib/iwd/
     done
+    # started again, iwd reads the network's file and joins it
     if compgen -G "/var/lib/iwd/*" >/dev/null; then
-        systemctl start iwd.service
+        systemctl restart iwd.service
     fi
     systemctl start systemd-networkd.service systemd-resolved.service
     networkctl reload
@@ -810,6 +833,9 @@ network_copy() {
     [ -n "$want_game_copy$want_keys_copy$want_deploy_key" ] || return 0
     [ -z "$want_deploy_key" ] || machine_key
     echo
+    if [ -n "$wifi_kept_unjoined" ]; then
+        echo "  (This stick couldn't join the Wi-Fi: plugging in a cable works too.)"
+    fi
     until network_up; do
         echo "  This stick can't reach the network."
         case "$(choose "  Then" "Try again" "Change the network" "Go on without copying")" in
