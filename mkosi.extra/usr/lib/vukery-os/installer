@@ -489,6 +489,33 @@ wifi_join() {
     done
 }
 
+# a Wi-Fi network typed in, not tried here: its iwd file, for the machine to join at its boot
+wifi_typed() {
+    local ssid="" passphrase="" security
+    until [ -n "$ssid" ]; do
+        ssid="$(ask "  Its name (SSID, as it's spelled)")"
+    done
+    while true; do
+        read -r -s -p "  Password (Enter: none): " passphrase
+        echo
+        [ -z "$passphrase" ] || { [ "${#passphrase}" -ge 8 ] && [ "${#passphrase}" -le 63 ]; } &&
+            break
+        echo "  A Wi-Fi password has 8 to 63 characters."
+    done
+    security=open
+    [ -z "$passphrase" ] || security=psk
+
+    install -d -m 0700 /run/vukery-os/wifi
+    wifi_file="/run/vukery-os/wifi/$(iwd_name "$ssid").$security"
+    : >"$wifi_file"
+    chmod 0600 "$wifi_file"
+    if [ -n "$passphrase" ]; then
+        printf '[Security]\nPassphrase=%s\n' "$(iwd_passphrase "$passphrase")" >>"$wifi_file"
+    fi
+    wifi_kept_unjoined=yes
+    echo "  Kept: the machine joins $ssid at its boot."
+}
+
 # fixed or automatic addressing: prints the [Network] lines for a .network file
 ask_addressing() {
     local address gateway dns
@@ -548,11 +575,23 @@ ask_network() {
             systemctl --root "$MOUNT" disable iwd.service >/dev/null 2>&1 || true
             ;;
         Wi-Fi)
-            # joined here first, so a wrong password is found now, not at the machine's boot
-            if ! wifi_join; then
-                ask_network "$@"
-                return
-            fi
+            # joined here first, so a wrong password is found now, not at the machine's boot; or
+            # only typed in, with the stick's Wi-Fi left off (on some PCs, the stick and the
+            # Wi-Fi card don't get along: the stick drops out as the radio starts)
+            case "$(choose "  Wi-Fi" "Pick a network in reach (this stick joins it to check)" \
+                "Type its name and password (the machine joins it at its boot)" "Back")" in
+                Pick*)
+                    if ! wifi_join; then
+                        ask_network "$@"
+                        return
+                    fi
+                    ;;
+                Type*) wifi_typed ;;
+                Back)
+                    ask_network "$@"
+                    return
+                    ;;
+            esac
             install -d -m 0700 "$MOUNT/var/lib/iwd"
             cp "$wifi_file" "$MOUNT/var/lib/iwd/"
             chmod 0600 "$MOUNT/var/lib/iwd/$(basename "$wifi_file")"
@@ -790,8 +829,9 @@ network_up() {
     for file in "$MOUNT"/var/lib/iwd/*.psk "$MOUNT"/var/lib/iwd/*.open; do
         [ ! -e "$file" ] || cp "$file" /var/lib/iwd/
     done
-    # started again, iwd reads the network's file and joins it
-    if compgen -G "/var/lib/iwd/*" >/dev/null; then
+    # started again, iwd reads the network's file and joins it; not a network this stick didn't
+    # join (its Wi-Fi stays off: a cable still works)
+    if [ -z "$wifi_kept_unjoined" ] && compgen -G "/var/lib/iwd/*" >/dev/null; then
         systemctl restart iwd.service
     fi
     systemctl start systemd-networkd.service systemd-resolved.service
@@ -834,7 +874,7 @@ network_copy() {
     [ -z "$want_deploy_key" ] || machine_key
     echo
     if [ -n "$wifi_kept_unjoined" ]; then
-        echo "  (This stick couldn't join the Wi-Fi: plugging in a cable works too.)"
+        echo "  (This stick doesn't use the Wi-Fi: plug in a cable to copy over the network.)"
     fi
     until network_up; do
         echo "  This stick can't reach the network."
