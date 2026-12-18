@@ -13,10 +13,11 @@ useradd --create-home --shell /bin/bash \
 echo vukery:pinball | chpasswd
 install -d /etc/vukery-os
 echo vukery >/etc/vukery-os/admin
-# the game's maintenance menu (UPDATE) updates the system: the game's user may run vukery-os
-# update as root with no password, and nothing else. visudo checks it, or the build fails
+# the game's maintenance menu (UPDATE) updates the system and reboots into it: the game's user
+# may run these two as root with no password, and nothing else. visudo checks it, or the build
+# fails
 install -m 0440 /dev/stdin /etc/sudoers.d/vukery-os-update <<'SUDOERS'
-vukery ALL=(root) NOPASSWD: /usr/bin/vukery-os update
+vukery ALL=(root) NOPASSWD: /usr/bin/vukery-os update, /usr/bin/systemctl reboot
 SUDOERS
 visudo --check --file=/etc/sudoers.d/vukery-os-update
 
