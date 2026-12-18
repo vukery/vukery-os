@@ -101,8 +101,9 @@ vukery-os                 # the version running, both slots, what boots next
 sudo vukery-os update     # download the latest release into the other slot
 ```
 
-The game's maintenance menu does the same with **UPDATE**, after the game itself:
-the game's user may run `sudo vukery-os update` with no password, and nothing else.
+The game's maintenance menu does the same with **UPDATE**, after the game itself, and
+offers to reboot into it: the game's user may run `sudo vukery-os update` and
+`sudo systemctl reboot` with no password, and nothing else.
 
 The next power-on runs the new version; the old one stays in its slot. It's
 safe to switch off at any point: the new version only becomes what boots once
