@@ -25,6 +25,9 @@ check "the root is this version's slot" \
     "[ \"\$(lsblk -no PARTLABEL '$root')\" = 'vukery-os_$version' ]"
 check "the system is read-only" "! touch /usr/.vukery-os-check"
 check "the state partition is at /state" "[ \"\$(findmnt -no FSTYPE /state)\" = ext4 ]"
+check "the state partition commits every second" "findmnt -no OPTIONS /state | grep -q commit=1"
+check "what's written goes to the disk within a second" \
+    "[ \"\$(cat /proc/sys/vm/dirty_expire_centisecs)\" = 100 ]"
 for layer in etc var home root; do
     check "/$layer is layered over the system" "[ \"\$(findmnt -no FSTYPE /$layer)\" = overlay ]"
     check "/$layer is writable" "touch /$layer/.vukery-os-check && rm /$layer/.vukery-os-check"
