@@ -3,11 +3,15 @@
 vukery-os is a USB installer image for pinball machines that run vukery
 (`../vukery`): a bare Debian with no desktop, where X goes straight into `vuk us`.
 It's built with mkosi: `mkosi.images/system` is the OS written to the disk, and
-the top-level `mkosi.conf` is the installer that carries it. README.md says how
-it's used and built.
+the top-level config is the installer that carries it. `--architecture=arm64`
+builds the Raspberry Pi's image instead (Pi 3, 4 and 5): the system's disk itself,
+flashed to a card, set up from `vukery-os.txt` on its boot partition. What's only
+one architecture's is in `mkosi.conf.d/` drop-ins (`[Match] Architecture=`) and the
+system's `pi/`; the rest is shared. README.md says how it's used and built.
 
 **It only builds on Linux.** This Mac can't build it, so CI does
-(`.github/workflows/image.yml`). Say plainly what was built and booted, and what
+(`.github/workflows/image.yml`: x86 on ubuntu-24.04, the Pi on ubuntu-24.04-arm,
+each booted in QEMU). Say plainly what was built and booted, and what
 was only written.
 
 **User docs live in vukery's `docs/`** (`../vukery`, published to vukery.com), not
@@ -27,8 +31,8 @@ think one is wrong, say so instead of working around it.
 - **Nothing but praise for MPF and the Mission Pinball team** (and for the
   distros and tools this is built on). Describe what vukery-os does, never
   what something else gets wrong.
-- **Linux only, x86-64 cabinet PCs first.** A Raspberry Pi comes later, as
-  its own image.
+- **Linux only:** x86-64 cabinet PCs, and the Raspberry Pi 3 and later, as an
+  image of its own (no installer). A change to the shared system reaches both.
 - **X with no window manager**, never a desktop, display manager or
   compositor (decision 001).
 - **Never a default password.** Access is set up at the first boot.

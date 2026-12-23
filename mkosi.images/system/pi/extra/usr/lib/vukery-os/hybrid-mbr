@@ -1,0 +1,32 @@
+#!/bin/bash
+# hybrid-mbr DISK: a Pi 3's boot ROM only reads MBR partitions, so the boot partition (partition
+# 1) goes in the MBR too (FAT32 with LBA, 0x0C), beside the GPT's protective entry (0xEE, from
+# sector 1), which keeps the disk GPT for Linux, repart and sysupdate. The Pi 4 and 5 read either.
+# Run as the image is built, and again whenever the GPT is written (growing the state partition,
+# an update labeling a slot), as that writes a plain protective MBR.
+set -euo pipefail
+
+disk="$1"
+
+# a number as the 4 bytes of a little-endian 32-bit integer, in printf's \x escapes
+le32() {
+    printf '\\x%02x\\x%02x\\x%02x\\x%02x' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) \
+        $(($1 >> 24 & 255))
+}
+
+# one 16-byte MBR entry: its type, first sector and sectors (no CHS: 0xFEFFFF, "use the LBA")
+entry() {
+    printf '\\x00\\xfe\\xff\\xff\\x%02x\\xfe\\xff\\xff%s%s' "$1" "$(le32 "$2")" "$(le32 "$3")"
+}
+
+# partition 1: "<disk>1 : start=2048, size=1048576, type=…" (/dev/mmcblk0p1 on a device)
+line="$(sfdisk --dump "$disk" | awk -v disk="$disk" '$1 == disk "1" || $1 == disk "p1"')"
+start="$(sed -n 's/.*start= *\([0-9]*\).*/\1/p' <<<"$line")"
+size="$(sed -n 's/.*size= *\([0-9]*\).*/\1/p' <<<"$line")"
+[ -n "$start" ] && [ -n "$size" ]
+
+# shellcheck disable=SC2059   # the format is the entries' escapes
+printf "$(entry 0x0c "$start" "$size")$(entry 0xee 1 $((start - 1)))" |
+    dd of="$disk" bs=1 seek=446 conv=notrunc,fsync status=none
+# entries 3 and 4: none
+head -c 32 /dev/zero | dd of="$disk" bs=1 seek=478 conv=notrunc,fsync status=none

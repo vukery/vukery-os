@@ -1,0 +1,21 @@
+#!/bin/bash
+# CI: what a boot check printed on the serial console (boot-check LOG NAME) as annotations anyone
+# can read (logs need a sign-in). It fails unless the check passed.
+set -euo pipefail
+
+log="$1"
+name="$2"
+
+# one annotation's text: GitHub's escapes for % and new lines
+annotation() {
+    sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }'
+}
+
+# the serial console's lines end in \r, and have color codes
+tr -d '\r' <"$log" | sed 's/\x1b\[[0-9;]*m//g' >boot.txt
+echo "::notice title=boot check ($name)::$(grep -a 'vukery-os check:' boot.txt | annotation)"
+if ! grep -aq 'vukery-os check: PASSED' boot.txt; then
+    echo "::error title=boot ($name)::$(grep -av 'vukery-os check:' boot.txt | tail -n 120 |
+        annotation)"
+    exit 1
+fi

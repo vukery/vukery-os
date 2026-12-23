@@ -35,10 +35,22 @@ done
 check "/tmp is writable" "touch /tmp/.vukery-os-check"
 check "the machine has an id" "[ -s /etc/machine-id ]"
 check "the vukery user" "id vukery"
-check "the ESP is mounted, with this version" \
-    "ls \"\$(bootctl --print-esp-path)\"/EFI/Linux/vukery-os_$version*.efi"
-check "vukery-os shows the version and what boots next" \
-    "vukery-os | grep -q 'next boot: $version'"
+if [ -x /usr/lib/vukery-os/tryboot ]; then
+    # a Pi's: the FAT partition the firmware reads, with this version's folder
+    check "the boot partition is mounted, with this version" \
+        "cd /boot && ls config.txt vukery-os_$version/kernel8.img vukery-os_$version/initramfs8"
+    check "it boots this version" "grep -qx 'os_prefix=vukery-os_$version/' /boot/config.txt"
+    check "vukery-os shows the version and what boots next" \
+        "vukery-os | grep -q 'next reboot: $version'"
+    check "the setup's file is on the boot partition" "ls /boot/vukery-os.txt"
+    check "no login until it's set up" "passwd -S vukery | grep -q ' L '"
+    check "the state partition filled the disk" "ls /var/lib/vukery-os/grown"
+else
+    check "the ESP is mounted, with this version" \
+        "ls \"\$(bootctl --print-esp-path)\"/EFI/Linux/vukery-os_$version*.efi"
+    check "vukery-os shows the version and what boots next" \
+        "vukery-os | grep -q 'next boot: $version'"
+fi
 check "the splash has a theme for each rotation" \
     "ls /usr/share/plymouth/themes/vukery-inverted/vukery-inverted.plymouth"
 check "updates are set up" "ls /usr/lib/sysupdate.d/10-root.transfer && command -v vukery-os"

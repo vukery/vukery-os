@@ -1,0 +1,15 @@
+# The state partition fills the card, at the first boot.
+[Unit]
+Description=vukery-os: the state partition fills the card
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=!/var/lib/vukery-os/grown
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/vukery-os/grow
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""The size of the erofs file system at the start of a file (a Pi's slot, 4 GB): what's after it
+is the slot's padding, cut off before it's compressed for updates. The superblock, 1024 bytes in,
+says it: its block count (at 36), shifted by its block size's bits (at 12)."""
+
+import struct
+import sys
+
+SUPERBLOCK = 1024
+MAGIC = 0xE0F5E1E2
+
+with open(sys.argv[1], "rb") as image:
+    image.seek(SUPERBLOCK)
+    superblock = image.read(40)
+    image.seek(0, 2)
+    whole = image.tell()
+
+(magic,) = struct.unpack_from("<I", superblock, 0)
+if magic != MAGIC:
+    sys.exit(f"{sys.argv[1]}: no erofs file system")
+(blocks,) = struct.unpack_from("<I", superblock, 36)
+size = blocks << superblock[12]
+print(size if 0 < size <= whole else whole)

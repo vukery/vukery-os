@@ -1,0 +1,7 @@
+# Raspberry Pi's own packages, beside Debian's: the Pi's kernel and Mesa. The build uses it too
+# (mkosi.conf.d/10-pi.conf).
+Types: deb
+URIs: https://archive.raspberrypi.com/debian
+Suites: trixie
+Components: main
+Signed-By: /etc/apt/keyrings/raspberrypi.asc

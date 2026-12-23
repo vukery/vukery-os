@@ -1,0 +1,12 @@
+#!/bin/bash
+# The flashed image gets the boot partition in its MBR too, for a Pi 3 (the machine's own
+# hybrid-mbr, which it runs again whenever its GPT is written).
+set -euo pipefail
+
+for disk in "$OUTPUTDIR"/vukery-os-pi*.raw; do
+    case "$disk" in
+        *.boot.raw | *.root-*.raw) continue ;;   # the split partitions
+    esac
+    "$SRCDIR/mkosi.images/system/pi/extra/usr/lib/vukery-os/hybrid-mbr" "$disk"
+    echo "hybrid MBR: $disk"
+done

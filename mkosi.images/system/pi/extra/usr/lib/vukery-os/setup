@@ -1,0 +1,203 @@
+#!/bin/bash
+# A Pi's setup, from vukery-os.txt on its boot partition: filled in from a computer before the
+# first boot, as the installer's questions are on x86. It runs at every boot, and does what's in
+# the file when it has changed since the last time. Passwords are cleared from it once they're set.
+#
+# What needs the network (SSH keys, the game) is left to the first boot's own service
+# (vukery-os-firstboot, from /etc/vukery-os/firstboot.conf), as the installer leaves it.
+set -euo pipefail
+
+SETUP=/boot/vukery-os.txt
+DONE=/etc/vukery-os/setup.sha256           # the file as it was last done
+SETTINGS=(PASSWORD SSH_KEYS NAME WIFI WIFI_PASSWORD GAME BRANCH TIMEZONE ROTATION)
+GAME_DIR=/home/vukery/game
+
+declare -A setting
+
+# the file's NAME=value lines (as a computer saved it: \r\n line ends too); not run as a script
+read_setup() {
+    local line key value
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:space:]]*([A-Z_]+)[[:space:]]*=(.*)$ ]] || continue
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+        setting[$key]="$value"
+    done <"$SETUP"
+    for key in "${SETTINGS[@]}"; do
+        setting[$key]="${setting[$key]:-}"
+    done
+}
+
+# one value in firstboot.conf, as the installer sets it (a shell file: each value quoted)
+firstboot_set() {
+    local conf=/etc/vukery-os/firstboot.conf
+    install -d /etc/vukery-os
+    touch "$conf"
+    chmod 0600 "$conf"
+    sed -i "/^$1=/d" "$conf"
+    printf '%s=%q\n' "$1" "$2" >>"$conf"
+}
+
+# a setting's value cleared in the file, once it's done (a password)
+clear_setting() {
+    sed -i "s/^\([[:space:]]*$1[[:space:]]*=\).*/\1/" "$SETUP"
+}
+
+set_password() {
+    [ -n "${setting[PASSWORD]}" ] || return 0
+    printf 'vukery:%s\n' "${setting[PASSWORD]}" | chpasswd
+    clear_setting PASSWORD
+    echo "The password for vukery: set"
+}
+
+# the machine's name on the network: name.local (as the installer's ask_name)
+set_name() {
+    local name="${setting[NAME]}"
+    [ -n "$name" ] || return 0
+    if ! [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || [ "$name" = vukery ]; then
+        echo "NAME=$name: lowercase letters, numbers and -, and not just vukery. Kept: $(hostname)"
+        return 0
+    fi
+    printf '%s\n' "$name" >/etc/hostname
+    sed -i '/^127\.0\.1\.1[[:space:]]/d' /etc/hosts 2>/dev/null || true
+    printf '127.0.1.1\t%s\n' "$name" >>/etc/hosts
+    hostname "$name"
+    echo "The machine's name: $name.local"
+}
+
+# an iwd network file's name: the SSID itself, or = and its hex when it has other characters
+iwd_name() {
+    if [[ "$1" =~ ^[A-Za-z0-9_\ -]+$ ]]; then
+        printf '%s' "$1"
+    else
+        printf '=%s' "$(printf '%s' "$1" | od -An -tx1 | tr -d ' \n')"
+    fi
+}
+
+# the password, as an iwd file keeps it (a backslash doubled, a leading space as \s)
+iwd_passphrase() {
+    local passphrase="${1//\\/\\\\}"
+    [[ "$passphrase" != " "* ]] || passphrase="\\s${passphrase:1}"
+    printf '%s' "$passphrase"
+}
+
+# a .network file for one type of link (ether, wlan): DHCP, and name.local on it
+network_file() {
+    printf '# vukery-os setup.\n[Match]\nType=%s\n\n[Network]\nDHCP=yes\nMulticastDNS=yes\n' \
+        "$1" >"/etc/systemd/network/80-$2.network"
+}
+
+# Wi-Fi, joined by iwd as it starts; or, with none, the cable only
+set_wifi() {
+    local ssid="${setting[WIFI]}" passphrase="${setting[WIFI_PASSWORD]}" file
+    rm -f /var/lib/iwd/*.psk /var/lib/iwd/*.open /etc/systemd/network/80-wifi.network
+    if [ -z "$ssid" ]; then
+        systemctl disable iwd.service 2>/dev/null || true
+        return 0
+    fi
+    install -d -m 0700 /var/lib/iwd
+    file="/var/lib/iwd/$(iwd_name "$ssid").$([ -n "$passphrase" ] && echo psk || echo open)"
+    : >"$file"
+    chmod 0600 "$file"
+    [ -z "$passphrase" ] ||
+        printf '[Security]\nPassphrase=%s\n' "$(iwd_passphrase "$passphrase")" >>"$file"
+    network_file wlan wifi
+    systemctl enable iwd.service
+    systemctl --no-block start iwd.service
+    clear_setting WIFI_PASSWORD
+    echo "Wi-Fi: $ssid"
+}
+
+set_timezone() {
+    local zone="${setting[TIMEZONE]}"
+    [ -n "$zone" ] || return 0
+    if [ ! -f "/usr/share/zoneinfo/$zone" ]; then
+        echo "TIMEZONE=$zone: no such zone (like Europe/Paris or America/Phoenix)"
+        return 0
+    fi
+    ln -sf "/usr/share/zoneinfo/$zone" /etc/localtime
+    printf '%s\n' "$zone" >/etc/timezone
+    echo "Time zone: $zone"
+}
+
+# which way up the monitors are: the session turns them, and the splash has a theme for each
+set_rotation() {
+    local way="${setting[ROTATION]:-normal}"
+    case "$way" in
+        normal | inverted | left | right) ;;
+        *)
+            echo "ROTATION=$way: normal, inverted, left or right"
+            return 0
+            ;;
+    esac
+    install -d /etc/vukery-os /etc/plymouth
+    printf '%s\n' "$way" >/etc/vukery-os/rotation
+    cat >/etc/plymouth/plymouthd.conf <<EOF
+# The boot splash: vukery's loading screen, turned as the screen is mounted, at once (no delay).
+[Daemon]
+Theme=vukery-$way
+ShowDelay=0
+EOF
+}
+
+# what needs the network, for the first boot's service: the keys, the game, the sound turned up
+set_firstboot() {
+    local current=""
+    [ -z "${setting[SSH_KEYS]}" ] || firstboot_set SSH_KEYS "${setting[SSH_KEYS]}"
+    if [ -n "${setting[GAME]}" ]; then
+        current="$(git -C "$GAME_DIR" remote get-url origin 2>/dev/null || true)"
+        if [ "$current" != "${setting[GAME]}" ]; then
+            firstboot_set GAME "${setting[GAME]}"
+            firstboot_set BRANCH "${setting[BRANCH]}"
+            # a different game: the one there now is kept beside it (game.previous)
+            [ -z "$current" ] || firstboot_set REPLACE_GAME yes
+        fi
+    fi
+    [ -f /etc/vukery-os/setup.sha256 ] || firstboot_set SOUND yes
+}
+
+# with no way to log in and no game, the screen says what to do, instead of the splash forever
+explain() {
+    if [ -d "$GAME_DIR/config" ] || [ -f /etc/vukery-os/firstboot.conf ]; then
+        return 0
+    fi
+    plymouth quit 2>/dev/null || true
+    printf '\e[2J\e[H\n    vuk_   This Pi has no game yet.\n\n' >/dev/tty1
+    printf '    On a computer, open the card'"'"'s boot partition, fill in vukery-os.txt (a\n' \
+        >/dev/tty1
+    printf '    password, the network and the game), and put the card back in the Pi.\n' \
+        >/dev/tty1
+}
+
+main() {
+    local sum
+    if [ ! -f "$SETUP" ]; then
+        explain
+        return 0
+    fi
+    sum="$(sha256sum "$SETUP" | cut -d' ' -f1)"
+    if [ "$sum" = "$(cat "$DONE" 2>/dev/null || true)" ]; then
+        explain
+        return 0
+    fi
+
+    echo "Setting up this Pi from vukery-os.txt"
+    read_setup
+    set_password
+    set_name
+    set_wifi
+    set_timezone
+    set_rotation
+    set_firstboot
+    sync -f "$SETUP"
+
+    install -d /etc/vukery-os
+    # as it is now: cleared passwords and all, so it isn't done again until it's changed
+    sha256sum "$SETUP" | cut -d' ' -f1 >"$DONE"
+    explain
+}
+
+main

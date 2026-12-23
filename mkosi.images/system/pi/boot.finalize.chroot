@@ -1,0 +1,74 @@
+#!/bin/bash
+# The Pi's boot partition, as /boot (repart makes the FAT partition from it), once everything
+# else is in: the firmware, config.txt, and this version's kernel, initramfs, device trees and
+# command line in a folder of its own (config.txt's os_prefix). An update puts the next version's
+# folder beside it, and tryboot.txt to try it (/usr/lib/vukery-os/tryboot).
+set -euxo pipefail   # -x: the build log shows each step, and so which one failed
+
+# raspberrypi/firmware's tag: the firmware isn't in a version's folder, so it changes only when
+# this does (the raspi-firmware package won't install where /boot/firmware isn't mounted)
+FIRMWARE=1.20260915
+# bootcode.bin, start.elf and fixup.dat start a Pi 3; start4.elf and fixup4.dat a Pi 4. A Pi 5's
+# firmware is in its EEPROM.
+FIRMWARE_FILES=(bootcode.bin start.elf fixup.dat start4.elf fixup4.dat LICENCE.broadcom)
+
+version="${IMAGE_VERSION:-unknown}"
+kernel="$(find /usr/lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' | sort -V | tail -n 1)"
+dtbs="/usr/lib/linux-image-$kernel"
+folder="/boot/vukery-os_$version"
+
+for file in "${FIRMWARE_FILES[@]}"; do
+    curl -fsSL -o "/boot/$file" \
+        "https://raw.githubusercontent.com/raspberrypi/firmware/$FIRMWARE/boot/$file"
+done
+
+# the kernel as kernel8.img (the Pi 5 loads it too, with no kernel_2712.img), its initramfs as
+# initramfs8 (auto_initramfs), the device trees and overlays (README: use this folder's)
+install -d "$folder/overlays"
+cp "/boot/vmlinuz-$kernel" "$folder/kernel8.img"
+dracut --force --kver "$kernel" "$folder/initramfs8"
+cp "$dtbs"/broadcom/bcm27*.dtb "$folder/"
+cp "$dtbs"/overlays/*.dtbo "$dtbs/overlays/README" "$folder/overlays/"
+# as x86's KernelCommandLine (mkosi.conf.d/10-x86-64.conf), with this version's slot; panic=10:
+# a kernel that can't go on restarts, so a tried version that fails goes back to the last one
+printf '%s\n' "root=PARTLABEL=vukery-os_$version rootfstype=erofs ro fsck.repair=yes \
+quiet splash loglevel=3 systemd.show_status=no rd.systemd.show_status=no rd.udev.log_level=3 \
+vt.global_cursor_default=0 modprobe.blacklist=cytherm panic=10" >"$folder/cmdline.txt"
+
+# the Debian kernel package's own copies: the boot partition has its own
+rm -f /boot/vmlinuz-* /boot/initrd.img-* /boot/config-* /boot/System.map-*
+
+cat >/boot/config.txt <<CONFIG
+# vukery-os: what the Pi's firmware reads first. Each version's kernel, initramfs, device trees
+# and command line are in a folder of their own, and os_prefix says which boots. An update adds
+# the next version's folder, and tryboot.txt: this file, for it. The next reboot tries it once,
+# and if it comes up, it's this file from then on (vukery-os's tryboot).
+[all]
+os_prefix=vukery-os_$version/
+arm_64bit=1
+auto_initramfs=1
+# the GPU through the kernel (KMS), as Mesa and X draw with it
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_overscan=1
+# no rainbow square at power-on: vukery's splash is next
+disable_splash=1
+# sound from the headphone jack and HDMI
+dtparam=audio=on
+camera_auto_detect=0
+CONFIG
+
+# the setup, filled in from a computer before the first boot (/usr/lib/vukery-os/setup)
+cp /usr/share/vukery-os/vukery-os.txt /boot/vukery-os.txt
+
+# no default password (the shared postinst's is for x86's installer to change): none at all, not
+# one behind a lock, until the setup sets one; or SSH keys, or nobody logs in
+usermod --password '!' vukery
+
+# the Pi's updates: its root partition's name, and its boot files instead of a UKI
+sed -i 's/vukery-os_@v\.root\.raw\.xz/vukery-os-pi_@v.root.raw.xz/' \
+    /usr/lib/sysupdate.d/10-root.transfer
+rm /usr/lib/sysupdate.d/20-uki.transfer
+
+systemctl enable boot.mount vukery-os-setup.service vukery-os-grow.service \
+    vukery-os-tryboot.service vukery-os-tryboot-commit.service
