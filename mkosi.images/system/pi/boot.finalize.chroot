@@ -25,7 +25,12 @@ done
 # the kernel as kernel8.img (the Pi 5 loads it too, with no kernel_2712.img), its initramfs as
 # initramfs8 (auto_initramfs), the device trees and overlays (README: use this folder's)
 install -d "$folder/overlays"
-cp "/boot/vmlinuz-$kernel" "$folder/kernel8.img"
+# unpacked: Debian's vmlinuz is gzipped, which not every Pi's firmware unpacks (a Pi 3's)
+if [ "$(od -An -tx1 -N2 "/boot/vmlinuz-$kernel" | tr -d ' ')" = 1f8b ]; then
+    gzip -dc "/boot/vmlinuz-$kernel" >"$folder/kernel8.img"
+else
+    cp "/boot/vmlinuz-$kernel" "$folder/kernel8.img"
+fi
 dracut --force --kver "$kernel" "$folder/initramfs8"
 cp "$dtbs"/broadcom/bcm27*.dtb "$folder/"
 cp "$dtbs"/overlays/*.dtbo "$dtbs/overlays/README" "$folder/overlays/"

@@ -6,16 +6,18 @@ set -euo pipefail
 log="$1"
 name="$2"
 
-# one annotation's text: GitHub's escapes for % and new lines
+# one annotation's text: GitHub's escapes for % and new lines, each line cut to 200
 annotation() {
-    sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }'
+    cut -c1-200 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }'
 }
 
-# the serial console's lines end in \r, and have color codes
-tr -d '\r' <"$log" | sed 's/\x1b\[[0-9;]*m//g' >boot.txt
+# the serial console's lines end in \r, and have color codes and other control characters, which
+# an annotation can't carry
+LC_ALL=C sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$log" | LC_ALL=C tr -cd '\11\12\40-\176' >boot.txt
+echo "boot.txt: $(wc -l <boot.txt) lines"
 echo "::notice title=boot check ($name)::$(grep -a 'vukery-os check:' boot.txt | annotation)"
 if ! grep -aq 'vukery-os check: PASSED' boot.txt; then
-    echo "::error title=boot ($name)::$(grep -av 'vukery-os check:' boot.txt | tail -n 120 |
+    echo "::error title=boot ($name)::$(grep -av 'vukery-os check:' boot.txt | tail -n 60 |
         annotation)"
     exit 1
 fi
