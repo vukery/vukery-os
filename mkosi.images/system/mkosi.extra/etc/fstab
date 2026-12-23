@@ -1,8 +1,10 @@
 # vukery-os: the system is read-only (its slot is root= on the kernel line, from the UKI). What
 # this machine changes lives on its state partition, layered over the system's own /etc, /var,
 # /home and /root. All of it is mounted in the initrd (x-initrd.mount), before the system starts:
-# paths in the options are as the initrd sees them, under /sysroot.
-PARTLABEL=vukery-state  /state  ext4  x-initrd.mount,noatime  0  2
+# paths in the options are as the initrd sees them, under /sysroot. A machine is switched off at
+# the wall: its journal is committed every second (commit=1), not every 5 (with the sysctl's
+# writeback, in /usr/lib/sysctl.d/50-vukery-os.conf)
+PARTLABEL=vukery-state  /state  ext4  x-initrd.mount,noatime,commit=1  0  2
 overlay  /etc   overlay  x-initrd.mount,x-systemd.requires-mounts-for=/sysroot/state,lowerdir=/sysroot/etc,upperdir=/sysroot/state/upper/etc,workdir=/sysroot/state/work/etc  0  0
 overlay  /var   overlay  x-initrd.mount,x-systemd.requires-mounts-for=/sysroot/state,lowerdir=/sysroot/var,upperdir=/sysroot/state/upper/var,workdir=/sysroot/state/work/var  0  0
 overlay  /home  overlay  x-initrd.mount,x-systemd.requires-mounts-for=/sysroot/state,lowerdir=/sysroot/home,upperdir=/sysroot/state/upper/home,workdir=/sysroot/state/work/home  0  0
