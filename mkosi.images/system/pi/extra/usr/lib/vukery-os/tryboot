@@ -20,9 +20,11 @@ running() {
     (. /etc/os-release && echo "${IMAGE_VERSION:-unknown}")
 }
 
-# the version a config file boots: os_prefix=vukery-os_0.0.9/
+# the version a config file boots: os_prefix=vukery-os_0.0.9/ (nothing, with no such file: no
+# tryboot.txt is no update waiting)
 version_of() {
-    sed -n 's|^os_prefix=vukery-os_\(.*\)/[[:space:]]*$|\1|p' "$1" 2>/dev/null | head -n 1
+    [ -f "$1" ] || return 0
+    sed -n 's|^os_prefix=vukery-os_\(.*\)/[[:space:]]*$|\1|p' "$1" | head -n 1
 }
 
 # whether this boot is the firmware's try (the device tree has it: a 32-bit number)
