@@ -55,6 +55,9 @@ jobs:
             --image-version="${{ steps.version.outputs.version }}" --force build 2>&1 |
             tee build.log
           ls -la mkosi.output
+          # what was built, where anyone can read it
+          echo "::notice title=built (${{ matrix.name }})::$(ls -la mkosi.output |
+            awk '{ printf "%s%%0A", $0 }')"
 
       # the end of the build's output, where anyone can read it (logs need a sign-in)
       - name: Show why the build failed
@@ -93,6 +96,7 @@ jobs:
       - name: Boot check (Pi)
         if: matrix.name == 'pi'
         run: |
+          trap 'echo "::error title=boot check (pi)::line $LINENO: $BASH_COMMAND"' ERR
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-arm qemu-utils mtools >/dev/null
           version="${{ steps.version.outputs.version }}"
