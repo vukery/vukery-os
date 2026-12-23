@@ -109,14 +109,21 @@ jobs:
           for file in kernel8.img initramfs8 bcm2710-rpi-3-b.dtb cmdline.txt; do
             mcopy -n -i "$boot" "::vukery-os_$version/$file" .
           done
-          extra="console=ttyAMA0 plymouth.enable=0 systemd.show_status=yes"
+          # the PL011 UART, which QEMU's serial is, from the kernel's first lines on
+          extra="earlycon=pl011,0x3f201000 console=ttyAMA0 plymouth.enable=0"
+          extra+=" systemd.show_status=yes"
           extra+=" systemd.run=/usr/lib/vukery-os/check"
           extra+=" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff"
+          ls -l kernel8.img initramfs8 bcm2710-rpi-3-b.dtb
+          cat cmdline.txt
+          status=0
           sudo timeout 2400 qemu-system-aarch64 -machine raspi3b -nographic -no-reboot \
             -kernel kernel8.img -initrd initramfs8 -dtb bcm2710-rpi-3-b.dtb \
             -append "$(sed 's/ quiet splash / /' cmdline.txt) $extra" \
             -drive "file=sd.raw,format=raw,if=sd" \
-            </dev/null 2>&1 | tee boot.log || true
+            </dev/null >boot.log 2>&1 || status=$?
+          echo "QEMU exited with $status, its console $(wc -c <boot.log) bytes" | tee -a boot.log
+          cat boot.log
           tools/boot-check boot.log "${{ matrix.name }}"
 
       # the installer's screens, for vukery's docs: the stick in a VM, answered step by step. They
