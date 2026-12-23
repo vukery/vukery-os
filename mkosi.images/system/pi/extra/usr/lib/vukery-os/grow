@@ -1,0 +1,19 @@
+#!/bin/bash
+# The state partition fills the card, once (the image's is 1 GB, after the two slots): the GPT's
+# backup goes to the card's end, the partition grows to it, then its file system, mounted (ext4
+# can). The GPT written, the MBR is hybrid again, for a Pi 3.
+set -euo pipefail
+
+state="$(findmnt -no SOURCE /state)"                  # /dev/mmcblk0p4
+disk="/dev/$(lsblk -no PKNAME "$state")"              # /dev/mmcblk0
+number="$(cat "/sys/class/block/${state#/dev/}/partition")"
+
+echo "The state partition ($state) fills $disk"
+sfdisk --quiet --relocate gpt-bak-std "$disk"
+echo ", +" | sfdisk --quiet --no-reread --no-tell-kernel -N "$number" "$disk"
+partx --update --nr "$number" "$disk"
+resize2fs "$state"
+/usr/lib/vukery-os/hybrid-mbr "$disk"
+
+install -d /var/lib/vukery-os
+touch /var/lib/vukery-os/grown

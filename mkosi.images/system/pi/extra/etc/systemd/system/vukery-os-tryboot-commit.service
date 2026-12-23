@@ -1,0 +1,13 @@
+# A tried version that came up (the game's started) boots from now on.
+[Unit]
+Description=vukery-os: a tried version that came up is kept
+Requires=boot.mount
+After=boot.mount multi-user.target vukery.service
+ConditionPathExists=/boot/tryboot.txt
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/vukery-os/tryboot commit
+
+[Install]
+WantedBy=multi-user.target

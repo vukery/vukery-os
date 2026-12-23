@@ -1,0 +1,107 @@
+#!/bin/bash
+# A Pi's updates, tried before they're kept. The firmware boots the version config.txt's
+# os_prefix names, or, for one boot after `reboot "0 tryboot"`, tryboot.txt's: a one-shot flag,
+# which a crash or a power cut clears. An update writes the next version's slot and folder, then:
+#
+#   tryboot prepare VERSION   tryboot.txt: config.txt, booting VERSION's folder
+#   tryboot leaving           as the machine shuts down: a reboot (not a power-off) tries it
+#   tryboot check             at each boot: a version that was tried and didn't come up is dropped
+#   tryboot commit            once a tried version is up: it's config.txt from now on
+#   tryboot next              the version the next reboot runs
+set -euo pipefail
+
+BOOT=/boot
+STATE=/var/lib/vukery-os
+TRIED="$STATE/tried"            # the version a reboot went off to try
+REBOOT_PARAM=/run/systemd/reboot-param      # what systemd passes to the kernel's reboot
+
+running() {
+    # shellcheck source=/dev/null
+    (. /etc/os-release && echo "${IMAGE_VERSION:-unknown}")
+}
+
+# the version a config file boots: os_prefix=vukery-os_0.0.9/ (nothing, with no such file: no
+# tryboot.txt is no update waiting)
+version_of() {
+    [ -f "$1" ] || return 0
+    sed -n 's|^os_prefix=vukery-os_\(.*\)/[[:space:]]*$|\1|p' "$1" | head -n 1
+}
+
+# whether this boot is the firmware's try (the device tree has it: a 32-bit number)
+is_tryboot() {
+    [ "$(od -An -tu1 /proc/device-tree/chosen/bootloader/tryboot 2>/dev/null |
+        awk '{ print $NF }')" = 1 ]
+}
+
+# a file on the boot partition (FAT), replaced whole: written beside it, then renamed
+replace() {
+    cat >"$1.new"
+    sync -f "$1.new"
+    mv "$1.new" "$1"
+    sync -f "$1"
+}
+
+prepare() {
+    [ -d "$BOOT/vukery-os_$1" ]
+    sed "s|^os_prefix=.*|os_prefix=vukery-os_$1/|" "$BOOT/config.txt" | replace "$BOOT/tryboot.txt"
+    rm -f "$TRIED"
+}
+
+# shutting down: if it's to reboot and a version's waiting, the reboot tries it (systemctl reboot
+# clears the parameter as it starts; systemd only reads it at the very end)
+leaving() {
+    local next
+    next="$(version_of "$BOOT/tryboot.txt")"
+    [ -n "$next" ] && [ "$next" != "$(running)" ] || return 0
+    grep -q 'reboot\.target' <<<"$(systemctl list-jobs --no-legend 2>/dev/null)" || return 0
+    printf '0 tryboot' >"$REBOOT_PARAM"
+    install -d "$STATE"
+    printf '%s\n' "$next" >"$TRIED"
+    sync
+    echo "vukery-os: the reboot tries $next"
+}
+
+# a normal boot after a try: the tried version didn't come up, so it's dropped (its slot and
+# folder stay, for the next update to write over)
+check() {
+    local next
+    next="$(version_of "$BOOT/tryboot.txt")"
+    if is_tryboot || [ -z "$next" ] || [ "$(cat "$TRIED" 2>/dev/null || true)" != "$next" ]; then
+        return 0
+    fi
+    rm -f "$BOOT/tryboot.txt" "$TRIED"
+    install -d "$STATE"
+    printf '%s\n' "$next" >"$STATE/failed"
+    echo "vukery-os $next didn't come up: still $(running)"
+}
+
+# the tried version is up: config.txt boots it from now on
+commit() {
+    is_tryboot || return 0
+    [ "$(version_of "$BOOT/tryboot.txt")" = "$(running)" ] || return 0
+    replace "$BOOT/config.txt" <"$BOOT/tryboot.txt"
+    rm -f "$BOOT/tryboot.txt" "$TRIED" "$STATE/failed"
+    echo "vukery-os $(running) is up: it boots from now on"
+}
+
+next() {
+    local waiting
+    waiting="$(version_of "$BOOT/tryboot.txt")"
+    if [ -n "$waiting" ] && [ "$waiting" != "$(running)" ]; then
+        echo "$waiting"
+    else
+        version_of "$BOOT/config.txt"
+    fi
+}
+
+case "${1:-}" in
+    prepare) prepare "$2" ;;
+    leaving) leaving ;;
+    check) check ;;
+    commit) commit ;;
+    next) next ;;
+    *)
+        echo "tryboot: prepare VERSION, leaving, check, commit or next" >&2
+        exit 2
+        ;;
+esac

@@ -1,11 +1,13 @@
-# Builds the USB image on every push, and boots the system it carries in a VM to check it. A tag
-# (vX.Y.Z) also publishes a release: the USB image, and the system's root partition and UKI, which
-# machines update from (vukery-os update reads SHA256SUMS from the latest release).
+# Builds both images on every push, and boots each system in a VM to check it: the x86 USB
+# installer, and the Raspberry Pi's disk (on GitHub's arm64 runners). A tag (vX.Y.Z) also publishes
+# a release: both images, and what machines update from: each system's root partition, and its
+# UKI (x86) or boot folder (Pi). vukery-os update reads SHA256SUMS from the latest release.
 name: image
 
 on:
   push:
-    branches: [main]
+    # and a feature branch, pushed only to see it build (it's deleted once it's merged)
+    branches: [main, "feat/**", "fix/**", "perf/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -15,7 +17,18 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x86-64
+            runner: ubuntu-24.04
+            architecture: x86-64
+          - name: pi
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: bash -o pipefail -e {0}
@@ -38,9 +51,13 @@ jobs:
       - name: Build
         run: |
           mkdir -p mkosi.output
-          mkosi --image-version="${{ steps.version.outputs.version }}" --force build 2>&1 |
+          mkosi --architecture="${{ matrix.architecture }}" \
+            --image-version="${{ steps.version.outputs.version }}" --force build 2>&1 |
             tee build.log
           ls -la mkosi.output
+          # what was built, where anyone can read it
+          echo "::notice title=built (${{ matrix.name }})::$(ls -la mkosi.output |
+            awk '{ printf "%s%%0A", $0 }')"
 
       # the end of the build's output, where anyone can read it (logs need a sign-in)
       - name: Show why the build failed
@@ -52,7 +69,7 @@ jobs:
       # the system's whole disk (ESP, its slot, a state partition) in a VM: it runs
       # /usr/lib/vukery-os/check and powers off
       - name: Boot check
-        id: boot
+        if: matrix.name == 'x86-64'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 ovmf >/dev/null
@@ -71,23 +88,52 @@ jobs:
             -drive "file=$disk,format=raw,if=virtio" \
             -smbios "type=11,value=io.systemd.stub.kernel-cmdline-extra=$extra" \
             </dev/null 2>&1 | tee boot.log || true
-          # the serial console's lines end in \r, and have color codes: plain lines for annotations
-          tr -d '\r' < boot.log | sed 's/\x1b\[[0-9;]*m//g' > boot.txt
-          grep -a "vukery-os check:" boot.txt | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' \
-            > checks.txt || true
-          echo "::notice title=boot check::$(cat checks.txt)"
-          grep -aq "vukery-os check: PASSED" boot.txt
+          tools/boot-check boot.log "${{ matrix.name }}"
 
-      - name: Show the end of the boot
-        if: failure() && steps.boot.outcome == 'failure'
+      # The Pi's disk in QEMU's Raspberry Pi 3: the kernel, initramfs and device tree from its
+      # boot partition, loaded by QEMU, which has no Pi firmware (config.txt and tryboot aren't
+      # tried), and the disk as its SD card (a power of 2 in size)
+      - name: Boot check (Pi)
+        if: matrix.name == 'pi'
         run: |
-          grep -av "vukery-os check:" boot.txt | tail -n 120 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > tail.txt
-          echo "::error title=boot::$(cat tail.txt)"
+          trap 'echo "::error title=boot check (pi)::line $LINENO: $BASH_COMMAND"' ERR
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm qemu-utils mtools >/dev/null
+          version="${{ steps.version.outputs.version }}"
+          disk="$(ls mkosi.output/vukery-os-pi*.raw | grep -v -e '\.boot\.raw' -e '\.root-' |
+            head -n 1)"
+          boot="$(ls mkosi.output/vukery-os-pi*.boot.raw | head -n 1)"
+          echo "Booting $disk"
+          cp --sparse=always "$disk" sd.raw
+          qemu-img resize -q -f raw sd.raw 16G
+          for file in kernel8.img initramfs8 bcm2710-rpi-3-b.dtb cmdline.txt; do
+            mcopy -n -i "$boot" "::vukery-os_$version/$file" .
+          done
+          # the console on the mini UART (ttyS0), as a Pi 3's is: its PL011 is Bluetooth's. It's
+          # QEMU's second serial port, from the kernel's first lines on
+          extra="earlycon=uart8250,mmio32,0x3f215040 console=ttyS0,115200 loglevel=6"
+          extra+=" audit=0 plymouth.enable=0 systemd.show_status=yes"
+          extra+=" systemd.run=/usr/lib/vukery-os/check"
+          extra+=" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff"
+          ls -l kernel8.img initramfs8 bcm2710-rpi-3-b.dtb
+          cat cmdline.txt
+          status=0
+          sudo timeout 2400 qemu-system-aarch64 -machine raspi3b -display none -no-reboot \
+            -monitor none -serial null -serial stdio \
+            -kernel kernel8.img -initrd initramfs8 -dtb bcm2710-rpi-3-b.dtb \
+            -append "$(sed 's/ quiet splash / /' cmdline.txt) $extra" \
+            -drive "file=sd.raw,format=raw,if=sd" \
+            </dev/null >boot.log 2>&1 || status=$?
+          echo "QEMU exited with $status, its console $(wc -c <boot.log) bytes" | tee -a boot.log
+          cat boot.log
+          tools/boot-check boot.log "${{ matrix.name }}"
 
       # the installer's screens, for vukery's docs: the stick in a VM, answered step by step. They
       # go to the screenshots branch, where anyone can fetch them
       - name: Installer screenshots
-        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        if: >-
+          matrix.name == 'x86-64' && github.event_name != 'pull_request' &&
+          !startsWith(github.ref, 'refs/tags/')
         continue-on-error: true
         run: |
           installer="$(ls mkosi.output/vukery-os-installer*.raw | head -n 1)"
@@ -102,36 +148,70 @@ jobs:
             "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
             screenshots
 
+      # what's flashed: the installer's USB image, or the Pi's disk
       - name: Compress
         run: |
           version="${{ steps.version.outputs.version }}"
-          installer="$(ls mkosi.output/vukery-os-installer*.raw | head -n 1)"
-          xz -T0 -6 -c "$installer" > "vukery-os-v$version.img.xz"
-          sha256sum "vukery-os-v$version.img.xz" > "vukery-os-v$version.img.xz.sha256"
+          if [ "${{ matrix.name }}" = pi ]; then
+            image="$(ls mkosi.output/vukery-os-pi*.raw | grep -v -e '\.boot\.raw' -e '\.root-' |
+              head -n 1)"
+            name="vukery-os-pi-v$version.img.xz"
+          else
+            image="$(ls mkosi.output/vukery-os-installer*.raw | head -n 1)"
+            name="vukery-os-v$version.img.xz"
+          fi
+          xz -T0 -6 -c "$image" > "$name"
+          sha256sum "$name" > "$name.sha256"
           ls -lh vukery-os-*
 
-      # what machines update from: the system's root partition and UKI, and their checksums
+      # what machines update from: the system's root partition, and its UKI or boot folder
       - name: Update files
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           version="${{ steps.version.outputs.version }}"
-          root="$(ls mkosi.output/vukery-os*.root-*.raw | grep -v installer | head -n 1)"
-          uki="$(ls mkosi.output/vukery-os*.efi | grep -v installer | head -n 1)"
-          xz -T0 -6 -c "$root" > "vukery-os_$version.root.raw.xz"
-          cp "$uki" "vukery-os_$version.efi"
-          sha256sum "vukery-os_$version.root.raw.xz" "vukery-os_$version.efi" > SHA256SUMS
-          ls -lh vukery-os_* SHA256SUMS
+          if [ "${{ matrix.name }}" = pi ]; then
+            root="$(ls mkosi.output/vukery-os-pi*.root-*.raw | head -n 1)"
+            boot="$(ls mkosi.output/vukery-os-pi*.boot.raw | head -n 1)"
+            # the slot's 4 GB, cut to its file system
+            truncate -s "$(python3 tools/erofs-size "$root")" "$root"
+            xz -T0 -6 -c "$root" > "vukery-os-pi_$version.root.raw.xz"
+            # the version's boot folder, as vukery-os update unpacks it
+            sudo apt-get install -y -qq mtools >/dev/null
+            mkdir folder
+            mcopy -s -n -i "$boot" "::vukery-os_$version/*" folder/
+            tar -C folder -cJf "vukery-os-pi_$version.boot.tar.xz" .
+          else
+            root="$(ls mkosi.output/vukery-os*.root-*.raw | grep -v installer | head -n 1)"
+            uki="$(ls mkosi.output/vukery-os*.efi | grep -v installer | head -n 1)"
+            xz -T0 -6 -c "$root" > "vukery-os_$version.root.raw.xz"
+            cp "$uki" "vukery-os_$version.efi"
+          fi
+          ls -lh vukery-os_* vukery-os-pi_* 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         with:
-          name: vukery-os
-          path: vukery-os-*
+          name: vukery-os-${{ matrix.name }}
+          path: |
+            vukery-os-*.img.xz*
+            vukery-os_*
+            vukery-os-pi_*
           retention-days: 14
 
+  # one release for both: their images and update files, and one SHA256SUMS for the update files
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          sha256sum vukery-os_* vukery-os-pi_* > SHA256SUMS
+          cat SHA256SUMS
           gh release create "$GITHUB_REF_NAME" vukery-os-* vukery-os_* SHA256SUMS \
-            --title "$GITHUB_REF_NAME" --generate-notes
+            --repo "${{ github.repository }}" --title "$GITHUB_REF_NAME" --generate-notes

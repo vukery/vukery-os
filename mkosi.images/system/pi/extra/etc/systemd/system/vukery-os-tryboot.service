@@ -1,0 +1,16 @@
+# A Pi's updates, tried before they're kept (/usr/lib/vukery-os/tryboot): at boot, a version
+# that was tried and didn't come up is dropped; at a reboot, a version that's waiting is tried.
+[Unit]
+Description=vukery-os: the next version, tried at a reboot
+Requires=boot.mount
+After=local-fs.target boot.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/vukery-os/tryboot check
+# stopped as the machine shuts down, before /boot is unmounted
+ExecStop=/usr/lib/vukery-os/tryboot leaving
+
+[Install]
+WantedBy=multi-user.target

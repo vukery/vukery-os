@@ -1,0 +1,15 @@
+# The Pi's boot partition (FAT: the firmware, config.txt, vukery-os.txt and each version's
+# folder) at /boot, where updates put the next version's. On x86, systemd mounts the ESP there
+# by itself; that takes UEFI.
+[Unit]
+Description=vukery-os: the Pi's boot partition
+
+[Mount]
+What=/dev/disk/by-partlabel/vukery-boot
+Where=/boot
+Type=vfat
+# flush: what's written is on the card soon, before a power cut
+Options=noatime,umask=0022,flush
+
+[Install]
+WantedBy=local-fs.target

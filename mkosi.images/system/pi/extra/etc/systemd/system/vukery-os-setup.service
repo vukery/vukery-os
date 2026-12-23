@@ -1,0 +1,18 @@
+# The Pi's setup, from vukery-os.txt on its boot partition, before the network and the first
+# boot's own service: at every boot, doing what's changed in the file.
+[Unit]
+Description=vukery-os: this Pi's setup, from vukery-os.txt
+DefaultDependencies=no
+Requires=boot.mount
+After=local-fs.target boot.mount
+Wants=network-pre.target
+Before=sysinit.target network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/vukery-os/setup
+StandardOutput=journal+console
+
+[Install]
+WantedBy=sysinit.target

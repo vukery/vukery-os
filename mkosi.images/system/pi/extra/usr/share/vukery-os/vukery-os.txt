@@ -1,0 +1,32 @@
+# vukery-os: this machine's setup. Fill in what you need, save, eject the card, and put it in
+# the Pi. Its first boot sets it up, then downloads the game and starts it. Passwords are
+# cleared from this file once they're set. Change something later and the next boot does it.
+#
+# Each setting is NAME=value, one a line. Lines starting with # are notes.
+
+# The password for vukery, the login for SSH (ssh vukery@NAME.local). Needed, unless SSH_KEYS
+# is set: with neither, nobody can log in.
+PASSWORD=
+
+# SSH keys to log in with instead, downloaded at the first boot; then SSH takes keys only.
+# Like: https://github.com/you.keys
+SSH_KEYS=
+
+# The machine's name on the network: it's NAME.local, so each machine needs its own.
+# Lowercase letters, numbers and -.
+NAME=
+
+# Wi-Fi: its name and password. Empty: a network cable.
+WIFI=
+WIFI_PASSWORD=
+
+# The game, downloaded with git at the first boot, and its branch (empty: the default).
+# Like: https://github.com/you/your-game.git
+GAME=
+BRANCH=
+
+# The time zone (the game's clock: audits, high scores, logs). Like: America/Chicago
+TIMEZONE=UTC
+
+# Which way up the screen is mounted: normal, inverted, left or right.
+ROTATION=normal
