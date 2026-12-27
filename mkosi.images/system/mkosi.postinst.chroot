@@ -20,6 +20,12 @@ install -m 0440 /dev/stdin /etc/sudoers.d/vukery-os-update <<'SUDOERS'
 vukery ALL=(root) NOPASSWD: /usr/bin/vukery-os update, /usr/bin/systemctl reboot
 SUDOERS
 visudo --check --file=/etc/sudoers.d/vukery-os-update
+# vuk on and vuk off start, restart and stop the game's service with these, as they type them
+install -m 0440 /dev/stdin /etc/sudoers.d/vukery-os-game <<'SUDOERS'
+vukery ALL=(root) NOPASSWD: /usr/bin/systemctl start vukery, /usr/bin/systemctl stop vukery, \
+    /usr/bin/systemctl restart vukery
+SUDOERS
+visudo --check --file=/etc/sudoers.d/vukery-os-game
 
 # uv, and the Python games use (so the first boot only downloads the game)
 curl -LsSf https://astral.sh/uv/install.sh |
