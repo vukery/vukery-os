@@ -9,8 +9,8 @@ vukery-os is Debian with only what a game needs. There's no desktop, no
 display manager and no window manager: X goes straight into the game.
 
 **Status: early.** The [releases](https://github.com/vukery/vukery-os/releases)
-install and run Grand Prix (an Intel PC with a USB sound card); COMBAT is next,
-and other machines haven't tried it yet. Its user docs are with vukery's, in
+install and run Grand Prix (an Intel PC with a USB sound card) and COMBAT;
+other machines haven't tried it yet. Its user docs are with vukery's, in
 [Running a machine: vukery-os](https://github.com/vukery/vukery/blob/main/docs/running/vukery-os.md).
 
 ## Installing a machine
