@@ -104,8 +104,12 @@ jobs:
             head -n 1)"
           boot="$(ls mkosi.output/vukery-os-pi*.boot.raw | head -n 1)"
           echo "Booting $disk"
+          # it fits the smallest 4 GB cards (3.6 billion bytes), and boots on a 4 GB one
+          size="$(stat -c %s "$disk")"
+          echo "The disk is $size bytes"
+          [ "$size" -le 3600000000 ]
           cp --sparse=always "$disk" sd.raw
-          qemu-img resize -q -f raw sd.raw 16G
+          qemu-img resize -q -f raw sd.raw 4G
           for file in kernel8.img initramfs8 bcm2710-rpi-3-b.dtb cmdline.txt; do
             mcopy -n -i "$boot" "::vukery-os_$version/$file" .
           done
@@ -172,7 +176,7 @@ jobs:
           if [ "${{ matrix.name }}" = pi ]; then
             root="$(ls mkosi.output/vukery-os-pi*.root-*.raw | head -n 1)"
             boot="$(ls mkosi.output/vukery-os-pi*.boot.raw | head -n 1)"
-            # the slot's 4 GB, cut to its file system
+            # the slot's 1 GB, cut to its file system
             truncate -s "$(python3 tools/erofs-size "$root")" "$root"
             xz -T0 -6 -c "$root" > "vukery-os-pi_$version.root.raw.xz"
             # the version's boot folder, as vukery-os update unpacks it
