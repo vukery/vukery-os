@@ -1,5 +1,5 @@
 #!/bin/bash
-# The state partition fills the card, once (the image's is 1 GB, after the two slots): the GPT's
+# The state partition fills the card, once (the image's is 512 MB, after the two slots): the GPT's
 # backup goes to the card's end, the partition grows to it, then its file system, mounted (ext4
 # can). The GPT written, the MBR is hybrid again, for a Pi 3.
 set -euo pipefail
