@@ -6,3 +6,6 @@ Copy its .git folder as well, and the machine can update it with git later.
 
 The installer finds it and installs it. To change a machine's game later:
 put the new one here, boot the stick, choose Repair, then Game.
+
+Or the stick plays it itself, with nothing installed on the PC's disk: boot
+the stick and choose Play (a stick of 8 GB or more). Leave it in from then on.

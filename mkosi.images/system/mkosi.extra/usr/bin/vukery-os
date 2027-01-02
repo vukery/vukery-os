@@ -13,6 +13,7 @@ set -euo pipefail
 SYSUPDATE=/usr/lib/systemd/systemd-sysupdate
 RELEASES=https://github.com/vukery/vukery-os/releases/latest/download   # as sysupdate.d's
 TRYBOOT=/usr/lib/vukery-os/tryboot                    # a Pi's: the next version, tried once
+STICK=/etc/vukery-os/stick                  # the installer's mark: this runs from a USB stick
 if [ "$(uname -m)" = aarch64 ]; then
     ROOT_TYPE=b921b045-1df0-41c3-af44-4c6f280d3fae    # GPT: Linux root (arm64), a Pi's
 else
@@ -59,6 +60,10 @@ next_boot() {
 status() {
     local slot
     echo "vukery-os $(running)"
+    if [ -e "$STICK" ]; then
+        echo "  from a USB stick: to update, flash a newer release onto it"
+        return
+    fi
     for slot in $(slots); do
         case "$slot" in
             "$(running)") echo "  slot: $slot (running)" ;;
@@ -106,6 +111,11 @@ pi_update() {
 
 update() {
     local before after
+    if [ -e "$STICK" ]; then
+        echo "vukery-os $(running) runs from a USB stick, with one slot: to update it, flash a"
+        echo "newer release onto it and set it up again (copy the game's data/ off first)."
+        exit 1
+    fi
     if [ "$(id -u)" -ne 0 ]; then
         exec sudo "$0" update
     fi

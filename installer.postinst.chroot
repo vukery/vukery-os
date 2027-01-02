@@ -3,6 +3,11 @@
 set -eu
 
 systemctl disable getty@tty1.service
+# the version, as the stick's copy of the system's slot is labeled (mkosi.repart: vukery-os_%A)
+if [ -n "${IMAGE_VERSION:-}" ]; then
+    sed -i '/^IMAGE_ID=/d; /^IMAGE_VERSION=/d' /usr/lib/os-release
+    printf 'IMAGE_ID=vukery-os-installer\nIMAGE_VERSION=%s\n' "$IMAGE_VERSION" >>/usr/lib/os-release
+fi
 systemctl enable vukery-os-installer.service
 # no time zone or keyboard questions at boot: the installer is the only one asking
 systemctl mask systemd-firstboot.service

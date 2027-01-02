@@ -1,6 +1,8 @@
 #!/bin/sh
 # The installer carries the system (built first, as its dependency): its root partition, which the
-# installer writes to a slot as it is (already compressed: erofs), its UKI, and its version.
+# installer writes to a slot as it is (already compressed: erofs), its UKI, and its version. The
+# root partition goes on the stick as a partition of its own (mkosi.repart/15-system.conf), which
+# a stick that plays boots too; it's left out of the installer's own root.
 set -eu
 
 stick="$BUILDROOT/usr/share/vukery-os"

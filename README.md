@@ -70,6 +70,20 @@ other machines haven't tried it yet. Its user docs are with vukery's, in
 The installer's text is big: Terminus Bold, doubled on screens 1400 pixels
 tall or more.
 
+## Playing from the stick
+
+The stick can run the game itself, with no disk erased. On a stick of 8 GB or
+more, with a game in `VUKERY`, the installer's first choice is **Play (the game)
+from this stick**. It asks the same questions as Install, makes a state
+partition in the stick's free space, and adds a boot entry that starts the
+system's slot the stick carries. Its boot menu shows for 3 seconds: the game,
+or the installer (Repair lists the stick too).
+
+It starts slower than a disk, keeps its logs in memory, and is updated by
+flashing a newer release (`vukery-os update` says so). It's not offered on a PC
+whose disk has vukery-os, and Install and Repair say to take a stick that plays
+out: both have a partition named `vukery-state`, and the boot mounts either.
+
 ## Changing it later: Repair
 
 Boot the stick again and choose **Repair**. It erases nothing. You can change

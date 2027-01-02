@@ -66,6 +66,15 @@ jobs:
           tail -n 80 build.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > tail.txt
           echo "::error title=mkosi build::$(cat tail.txt)"
 
+      # the stick carries the system's slot as a partition, named as the system's UKI boots it
+      - name: Stick check
+        if: matrix.name == 'x86-64'
+        run: |
+          installer="$(ls mkosi.output/vukery-os-installer*.raw | head -n 1)"
+          sfdisk --dump "$installer"
+          sfdisk --dump "$installer" |
+            grep -q "name=\"vukery-os_${{ steps.version.outputs.version }}\""
+
       # the system's whole disk (ESP, its slot, a state partition) in a VM: it runs
       # /usr/lib/vukery-os/check and powers off
       - name: Boot check

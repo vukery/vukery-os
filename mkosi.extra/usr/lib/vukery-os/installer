@@ -3,7 +3,10 @@
 #
 # - Install: pick a disk, lay vukery-os out on it, then set up its user, network and sound;
 # - Repair: change an installed machine's network, sound, name, password, SSH keys or game, or
-#   update its system to this stick's version, without erasing anything.
+#   update its system to this stick's version, without erasing anything;
+# - Play from this stick: the stick itself runs the game, and no disk is erased. It gets a state
+#   partition of its own (vukery-state, in its free space), and its boot menu starts the system's
+#   slot it carries (vukery-os_<version>), with the installer still a choice in it.
 #
 # A machine's disk: the ESP (systemd-boot, and a UKI for each version), two slots for the system
 # (read-only erofs, labeled with its version: vukery-os_0.0.4, or _empty), and the state partition
@@ -16,13 +19,15 @@
 set -euo pipefail
 
 STICK=/usr/share/vukery-os                             # what this stick installs
-ROOT_IMAGE=$STICK/root.raw                             # the system: one slot's contents
+ROOT_IMAGE=""                  # the system: one slot's contents, a partition of this stick's
 UKI=$STICK/vukery-os.efi                               # its kernel, initrd and command line
 VERSION="$(cat "$STICK/version" 2>/dev/null || echo unknown)"
 ROOT_TYPE=4f68bce3-e8cd-4db1-96e7-fbcaf984b709        # GPT: Linux root (x86-64)
 ESP_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b         # GPT: EFI system partition
 SMALLEST=$((16 * 1024 * 1024 * 1024))                  # 16 GiB: two slots, and room for a game
 SLOT_SIZE=4GiB                                         # each system slot
+STICK_SMALLEST=$((2 * 1024 * 1024 * 1024))             # free on a stick to play from: 2 GiB
+PLAY_ENTRY=vukery-os-play.conf                         # the stick's boot menu: the game
 MOUNT=/mnt/vukery-os                                   # the machine, as it boots: its slot, layered
 STATE=/mnt/vukery-os-state                             # its state partition
 ESP_MOUNT=/mnt/vukery-os-esp
@@ -127,6 +132,33 @@ boot_disk() {
     lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -n 1
 }
 
+stick_disk() {
+    printf '/dev/%s\n' "$(boot_disk)"
+}
+
+# the system's slot this stick carries (vukery-os_<version>): what's written to a machine's slot,
+# and what the stick runs when it plays. It isn't of the root type, so the stick's boot still
+# finds the installer's own root.
+stick_system() {
+    lsblk -lnpo NAME,PARTLABEL "$(stick_disk)" | awk '$2 ~ /^vukery-os_/ { print $1; exit }'
+}
+
+# a disk's slot that boots: this stick's own, or a machine's newest
+machine_root() {
+    if [ "$1" = "$(stick_disk)" ]; then
+        stick_system
+    else
+        root_partition "$1"
+    fi
+}
+
+# state partitions on disks other than this stick. With one there, a stick that plays would make
+# two partitions named vukery-state, and either could be the one a boot mounts.
+other_states() {
+    lsblk -lnpo NAME,PKNAME,PARTLABEL |
+        awk -v stick="$(stick_disk)" '$3 == "vukery-state" && $2 != stick { print $1 }'
+}
+
 # other disks big enough for vukery-os, one a line: NAME SIZE MODEL
 disks() {
     local boot name type size model
@@ -218,6 +250,16 @@ installed() {
         fi
         unmount_root
     done < <(disks)
+    # this stick, if it plays
+    disk="$(stick_disk)"
+    root="$(stick_system)"
+    if [ -n "$root" ] && [ -n "$(state_partition "$disk")" ]; then
+        if mount_root 2>/dev/null && [ -d "$MOUNT/etc/vukery-os" ]; then
+            host="$(cat "$MOUNT/etc/hostname" 2>/dev/null || echo '?')"
+            printf '%s this stick (%s, vukery-os %s)\n' "$disk" "$host" "$(slot_version "$root")"
+        fi
+        unmount_root
+    fi
     disk="" root=""
 }
 
@@ -1181,13 +1223,26 @@ install_disk() {
     mount_root
     own_home
     restore_data
+    ask_all "$disk"
+    unmount_root
+
+    printf '\n\e[1;97mvukery-os is installed.\e[0;97m Take the stick out, then press Enter to restart.\n'
+    printf 'At its first boot the machine sets itself up, so connect its network.\n'
+    stick_plays_warning
+    pause ""
+    systemctl reboot
+}
+
+# the questions, into the machine at $MOUNT: a disk being installed, or this stick set up to play.
+# ask_all DISK: a game on DISK isn't offered (the machine's own), or any, with no DISK.
+ask_all() {
     echo
     ask_password
     echo
     ask_network
     echo
     echo "The game:"
-    ask_game "$disk"
+    ask_game "$1"
     echo
     ask_ssh_keys
     network_copy
@@ -1200,12 +1255,13 @@ install_disk() {
     ask_rotation
     echo
     ask_sound
-    unmount_root
+}
 
-    printf '\n\e[1;97mvukery-os is installed.\e[0;97m Take the stick out, then press Enter to restart.\n'
-    printf 'At its first boot the machine sets itself up, so connect its network.\n'
-    pause ""
-    systemctl reboot
+# a stick that plays has a vukery-state of its own: left in, the machine could mount it
+stick_plays_warning() {
+    [ -n "$(state_partition "$(stick_disk)")" ] || return 0
+    printf '\e[1;97mThis stick plays a game too: take it out.\e[0;97m Left in, the machine could\n'
+    printf "start with the stick's game and settings instead of its own.\n"
 }
 
 # ---- repair
@@ -1244,7 +1300,8 @@ update_system() {
 }
 
 repair() {
-    local found choice item
+    local found choice item skip
+    local -a items
     mapfile -t found < <(installed)
     if [ "${#found[@]}" -eq 0 ]; then
         echo "No disk has vukery-os on it."
@@ -1254,20 +1311,19 @@ repair() {
     echo "Repair:"
     choice="$(choose "Machine" "${found[@]}")"
     disk="${choice%% *}"
-    root="$(root_partition "$disk")"
+    root="$(machine_root "$disk")"
     mount_root
     own_home
+    items=("Network" "Time zone" "Screen rotation" "Sound" "Machine name" "Password (vukery)"
+        "SSH keys" "Game (from a drive, git or the network)")
+    # a stick that plays has one slot, the one it carries: it's updated by flashing a newer one
+    [ "$disk" = "$(stick_disk)" ] || items+=("Update vukery-os to $VERSION (keeps everything)")
 
     while true; do
         banner repair
         printf 'Machine: %s on %s, network: %s\n\n' \
             "$(cat "$MOUNT/etc/hostname")" "$disk" "$(network_state)"
-        item="$(choose "Change" \
-            "Network" "Time zone" "Screen rotation" "Sound" "Machine name" \
-            "Password (vukery)" \
-            "SSH keys" "Game (from a drive, git or the network)" \
-            "Update vukery-os to $VERSION (keeps everything)" \
-            "Done: restart")"
+        item="$(choose "Change" "${items[@]}" "Done: restart")"
         echo
         case "$item" in
             Network) ask_network repair ;;
@@ -1281,7 +1337,10 @@ repair() {
                 network_copy
                 ;;
             Game*)
-                ask_game "$disk"
+                # a stick's own game folder is offered when it's the stick being repaired
+                skip="$disk"
+                [ "$disk" != "$(stick_disk)" ] || skip=""
+                ask_game "$skip"
                 network_copy
                 pause
                 ;;
@@ -1294,7 +1353,139 @@ repair() {
     done
     unmount_root
 
-    printf '\nTake the stick out, then press Enter to restart.\n'
+    if [ "$disk" = "$(stick_disk)" ]; then
+        printf '\nPress Enter to restart: the stick starts its game.\n'
+    else
+        printf '\nTake the stick out, then press Enter to restart.\n'
+        stick_plays_warning
+    fi
+    pause ""
+    systemctl reboot
+}
+
+# ---- play from this stick
+
+# a game in this stick's own VUKERY folder: PARTITION<TAB>PATH, as games() prints it
+stick_game() {
+    local part path
+    while IFS=$'\t' read -r part path; do
+        if [ "/dev/$(lsblk -no PKNAME "$part")" = "$(stick_disk)" ]; then
+            printf '%s\t%s\n' "$part" "$path"
+            return
+        fi
+    done < <(games "")
+}
+
+# that game's name, from its pyproject.toml (stick_game_name "PARTITION<TAB>PATH")
+stick_game_name() {
+    local part="${1%%$'\t'*}" path="${1#*$'\t'}" name=""
+    mkdir -p "$LOOK/name"
+    if mount -o ro "$part" "$LOOK/name" 2>/dev/null; then
+        name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$LOOK/name$path/pyproject.toml" 2>/dev/null |
+            head -n 1 || true)"
+        umount "$LOOK/name"
+    fi
+    printf '%s' "${name:-the game}"
+}
+
+# free space on this stick, in bytes, once its GPT's backup is at the stick's end (it's at the
+# image's end, as flashed)
+stick_free() {
+    sfdisk --quiet --relocate gpt-bak-std "$(stick_disk)"
+    sfdisk -F "$(stick_disk)" | sed -n 's/^Unpartitioned space .*, \([0-9]*\) bytes,.*/\1/p'
+}
+
+# the stick's state partition (vukery-state), made in its free space, or emptied if it's there
+stick_state() {
+    local stick part
+    stick="$(stick_disk)"
+    part="$(state_partition "$stick")"
+    if [ -z "$part" ]; then
+        # the stick is in use: the kernel is told of the new partition, not asked to read them all
+        printf 'type=linux, name=vukery-state\n' |
+            sfdisk --quiet --append --no-reread --no-tell-kernel "$stick"
+        partx --add "$stick" 2>/dev/null || true
+        udevadm settle
+        part="$(state_partition "$stick")"
+        [ -n "$part" ] || { echo "The stick's new partition didn't show up."; return 1; }
+    fi
+    mkfs.ext4 -q -F -L vukery-state "$part"
+}
+
+# the stick's boot menu: the game first, after 3 seconds; the installer still a choice. The
+# system's UKI is in its own folder, not EFI/Linux, so the menu lists it once, by this entry.
+stick_boot() {
+    local esp
+    esp="$(esp_partition "$(stick_disk)")"
+    mkdir -p "$ESP_MOUNT"
+    mount "$esp" "$ESP_MOUNT"
+    rm -rf "$ESP_MOUNT/EFI/vukery-os"
+    install -d "$ESP_MOUNT/EFI/vukery-os" "$ESP_MOUNT/loader/entries"
+    cp "$UKI" "$ESP_MOUNT/EFI/vukery-os/vukery-os_$VERSION.efi"
+    cat >"$ESP_MOUNT/loader/entries/$PLAY_ENTRY" <<ENTRY
+title   vukery-os: play the game
+version $VERSION
+efi     /EFI/vukery-os/vukery-os_$VERSION.efi
+ENTRY
+    printf 'timeout 3\ndefault %s\neditor no\n' "$PLAY_ENTRY" >"$ESP_MOUNT/loader/loader.conf"
+    sync
+    umount "$ESP_MOUNT"
+}
+
+# what's only a stick's: logs in memory (a stick wears out much sooner than a disk), and a mark
+# that vukery-os update reads (a stick is updated by flashing a newer release)
+stick_system_setup() {
+    install -d "$MOUNT/etc/systemd/journald.conf.d" "$MOUNT/etc/vukery-os"
+    cat >"$MOUNT/etc/systemd/journald.conf.d/50-stick.conf" <<CONF
+# vukery-os installer: this runs from a USB stick, so the journal stays in memory.
+[Journal]
+Storage=volatile
+RuntimeMaxUse=50M
+CONF
+    printf '%s\n' "$VERSION" >"$MOUNT/etc/vukery-os/stick"
+}
+
+play_stick() {
+    local free others
+    disk="$(stick_disk)"
+    mapfile -t others < <(other_states)
+    if [ "${#others[@]}" -gt 0 ]; then
+        echo "This PC has vukery-os on a disk (${others[*]}): a stick that plays can't be"
+        echo "in it at the same time. Repair it from the menu, or install over it."
+        pause
+        return 1
+    fi
+    if [ -n "$(state_partition "$disk")" ]; then
+        echo "This stick already plays a game."
+        printf '\e[1;97mSetting it up again erases its game and its data (audits, settings,\n'
+        printf 'high scores).\e[0;97m To change only some of it, choose Repair instead.\n'
+        [ "$(ask "Type erase to go on")" = erase ] || return 1
+    else
+        free="$(stick_free)"
+        if [ "${free:-0}" -lt "$STICK_SMALLEST" ]; then
+            echo "This stick has $((${free:-0} / 1000000)) MB free: a game needs 2 GB."
+            echo "Flash vukery-os to a bigger stick (8 GB or more)."
+            pause
+            return 1
+        fi
+        echo "The game runs from this stick, and no disk in this PC is changed."
+        echo "It starts slower than from a disk, and its data (audits, settings, high scores)"
+        echo "is written to the stick. To update vukery-os, flash a newer release onto it."
+        [ "$(choose "Go on?" Yes No)" = Yes ] || return 1
+    fi
+
+    stick_state || { pause; return 1; }
+    root="$(stick_system)"
+    mount_root
+    own_home
+    stick_system_setup
+    ask_all ""
+    unmount_root
+    stick_boot
+
+    printf '\n\e[1;97mThis stick plays the game now.\e[0;97m Leave it in, and press Enter to\n'
+    printf 'restart. At its first boot it sets itself up, so connect the network.\n'
+    printf 'To install or repair later, pick the installer in the boot menu as the stick starts.\n'
     pause ""
     systemctl reboot
 }
@@ -1302,10 +1493,22 @@ repair() {
 main() {
     big_text
     banner
-    [ -r "$ROOT_IMAGE" ] && [ -r "$UKI" ] ||
+    local game play="Play a game from this stick (no disk is erased)"
+    local -a doing=()
+    ROOT_IMAGE="$(stick_system)"
+    [ -n "$ROOT_IMAGE" ] && [ -r "$ROOT_IMAGE" ] && [ -r "$UKI" ] ||
         { echo "This stick has no vukery-os image in it."; sleep 30; exit 1; }
-    case "$(choose "Do" "Install vukery-os $VERSION (erases a disk)" \
-        "Repair or update a machine (network, sound, password, SSH keys, game)" "Restart")" in
+    # a game in the stick's VUKERY folder, and the stick not playing yet: playing it comes first
+    game="$(stick_game)"
+    if [ -n "$game" ] && [ -z "$(state_partition "$(stick_disk)")" ]; then
+        doing+=("Play $(stick_game_name "$game") from this stick (no disk is erased)")
+        play=""
+    fi
+    doing+=("Install vukery-os $VERSION (erases a disk)"
+        "Repair or update a machine (network, sound, password, SSH keys, game)")
+    [ -z "$play" ] || doing+=("$play")
+    case "$(choose "Do" "${doing[@]}" "Restart")" in
+        Play*) play_stick ;;
         Install*) install_disk ;;
         Repair*) repair ;;
         Restart) systemctl reboot ;;
