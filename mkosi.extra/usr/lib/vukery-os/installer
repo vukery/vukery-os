@@ -924,6 +924,25 @@ take_keys() {
     fi
 }
 
+# how much of the game has come, on one line that updates itself: of its size when vuk in said it
+# (game-size, from vukery 0.4.22 on), else what's come so far
+copy_progress() {
+    local got total percent
+    [ -d "$COPY_HOME/game" ] || return 0
+    got="$(du -sb "$COPY_HOME/game" 2>/dev/null | cut -f1)"
+    total="$(cat "$COPY_HOME/game-size" 2>/dev/null || true)"
+    if [[ "${total:-}" =~ ^[0-9]+$ ]] && [ "$total" -gt 0 ]; then
+        # du counts the folders too: never 100% before vuk in says it's done
+        percent=$((got * 100 / total))
+        [ "$percent" -le 99 ] || percent=99
+        [ ! -e "$COPY_HOME/done" ] || percent=100
+        printf '\r  \e[1;92mThe game: %s MB of %s MB (%d%%)\e[0;97m   ' \
+            "$((got / 1000000))" "$((total / 1000000))" "$percent"
+    else
+        printf '\r  \e[1;92mThe game: %s MB so far\e[0;97m   ' "$((got / 1000000))"
+    fi
+}
+
 # what was asked for, over the network: this stick opens a login, install, with a password shown
 # here, and says what to copy (scp) from a computer on the same network; then it closes it
 network_copy() {
@@ -989,12 +1008,14 @@ network_copy() {
     echo "  It sends: ${sends:-nothing}" \
         "${want_deploy_key:+(and shows the deploy key of this machine)}"
     printf '  No vukery on that computer? Press Enter to go on without it.\e[0;97m\n'
-    # until vuk in says it's done, or Enter
+    # until vuk in says it's done, or Enter; how much of the game has come, as it comes
     until [ -e "$COPY_HOME/done" ]; do
+        [ -z "$want_game_copy" ] || copy_progress
         if read -r -t 1 _; then
             break
         fi
     done
+    [ -z "$want_game_copy" ] || { copy_progress; echo; }
     if [ -n "$want_deploy_key" ] && [ ! -e "$COPY_HOME/done" ]; then
         echo
         echo "  The machine's key, to add for the game's git repo:"
